@@ -233,6 +233,29 @@ def test_opaque_token_containing_test_is_not_placeholder() -> None:
     assert result.metrics["secret_types"]["google_api_key"]["accepted_after_validation"] == 1
 
 
+def test_aws_secret_validator_reports_its_actual_check() -> None:
+    value = base64.b64encode(hashlib.sha512(b"synthetic length control").digest()).decode()[:40]
+    index = StringIndex(
+        strings=(
+            IndexedString(
+                value="aws_secret_access_key=" + value,
+                origin="classes.dex",
+                origin_type="code",
+            ),
+        )
+    )
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=index,
+        metadata={},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    metrics = result.metrics["secret_types"]["aws_secret_access_key"]
+    assert metrics["accepted_after_validation"] == 1
+    assert metrics["validator_hits"] == ("aws_secret_length",)
+
+
 def test_apk_open_failure_is_unavailable_not_zero_counts(monkeypatch) -> None:
     def fail(_path):
         raise ValueError("malformed APK")

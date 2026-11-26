@@ -119,7 +119,7 @@ _SECRET_VALIDATORS: Mapping[str, Callable[[str], bool]] = {
 _VALIDATOR_LABELS: Mapping[str, str] = {
     "jwt_token": "jwt_shape",
     "aws_access_key": "aws_key_prefix",
-    "aws_secret_access_key": "aws_secret_entropy",
+    "aws_secret_access_key": "aws_secret_length",
 }
 
 _PLACEHOLDER_TOKENS = (
