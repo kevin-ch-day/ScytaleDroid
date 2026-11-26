@@ -1,0 +1,238 @@
+"""String error, policy, and candidate presentation boundaries."""
+
+import base64
+import hashlib
+
+from scytaledroid.StaticAnalysis.cli.core.models import RunParameters
+from scytaledroid.StaticAnalysis.cli.execution.string_analysis_payload import (
+    empty_string_analysis_payload,
+    merge_string_analysis_payloads,
+)
+from scytaledroid.StaticAnalysis.cli.views.renderers.summary_render import render_app_result
+from scytaledroid.StaticAnalysis.core.models import ManifestSummary, StaticAnalysisReport
+from scytaledroid.StaticAnalysis.engine import strings as engine
+from scytaledroid.StaticAnalysis.engine.strings_detectors import _classify_token
+from scytaledroid.StaticAnalysis.modules.string_analysis.allowlist import (
+    DEFAULT_POLICY_ROOT,
+    load_noise_policy,
+)
+from scytaledroid.StaticAnalysis.modules.string_analysis.indexing.models import (
+    IndexedString,
+    StringIndex,
+)
+
+
+def test_default_noise_policy_is_cwd_independent(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert DEFAULT_POLICY_ROOT.is_absolute()
+    assert DEFAULT_POLICY_ROOT.is_dir()
+    assert load_noise_policy(DEFAULT_POLICY_ROOT).rules
+
+
+def test_missing_policy_is_unavailable_not_unbound(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(engine, "DEFAULT_POLICY_ROOT", tmp_path / "missing")
+    payload = engine._analyse_strings_from_index(
+        StringIndex(),
+        mode="both",
+        min_entropy=4.8,
+        max_samples=2,
+        cleartext_only=False,
+        include_https_risk=False,
+    )
+    assert payload["analysis_status"] == "unavailable"
+    assert payload["error_stage"] == "load_noise_policy"
+    assert payload["counts"] == {}
+
+
+def test_aws_secret_attribution_requires_exact_shape_and_context() -> None:
+    candidate = base64.b64encode(hashlib.sha512(b"synthetic fixture 4").digest()).decode()[:40]
+    assert len(candidate) == 40
+    assert list(_classify_token(candidate)) == []
+    assert list(_classify_token(candidate + "AB", context="aws_secret_access_key")) == []
+    contextual = list(_classify_token(candidate, context="aws_secret_access_key"))
+    assert len(contextual) == 1
+    assert contextual[0].token_type == "aws_secret"
+
+
+def test_apk_open_failure_is_unavailable_not_zero_counts(monkeypatch) -> None:
+    def fail(_path):
+        raise ValueError("malformed APK")
+
+    monkeypatch.setattr(engine, "open_apk_safely", fail)
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "unavailable"
+    assert payload["error_stage"] == "open_apk"
+    assert payload["error_type"] == "ValueError"
+    assert payload["counts"] == {}
+
+
+def test_index_failure_is_unavailable_not_zero_counts(monkeypatch) -> None:
+    monkeypatch.setattr(engine, "open_apk_safely", lambda _path: (object(), []))
+
+    def fail(*_args, **_kwargs):
+        raise MemoryError()
+
+    monkeypatch.setattr(engine, "build_string_index", fail)
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "unavailable"
+    assert payload["error_stage"] == "build_string_index"
+    assert payload["error_type"] == "MemoryError"
+    assert payload["counts"] == {}
+
+
+def test_policy_noise_does_not_hide_shaped_native_token_candidate() -> None:
+    synthetic = "AIza" + "0123456789abcdefghijklmnopqrstuvwxy"
+    index = StringIndex(
+        strings=(
+            IndexedString(
+                value=synthetic, origin="lib/arm64-v8a/libsynthetic.so", origin_type="native"
+            ),
+        )
+    )
+    payload = engine._analyse_strings_from_index(
+        index,
+        mode="both",
+        min_entropy=4.8,
+        max_samples=2,
+        cleartext_only=False,
+        include_https_risk=False,
+    )
+    assert payload["analysis_status"] == "complete"
+    assert payload["counts"]["api_keys"] == 1
+    assert payload["extra_counts"]["api_key_candidates_recovered_from_noise"] == 1
+    assert (
+        payload["selected_samples"]["api_keys"][0]["risk_tag"] == "token_candidate_noise_override"
+    )
+    assert payload["noise_recovered_token_hashes"] == [
+        {
+            "value_sha256": index.strings[0].sha256,
+            "source": "lib/arm64-v8a/libsynthetic.so",
+            "source_sha256": None,
+            "byte_offset": None,
+            "token_type": "google_api_key",
+        }
+    ]
+    assert synthetic not in str(payload["noise_recovered_token_hashes"])
+
+
+def test_resource_skip_is_partial_even_with_zero_candidate_counts() -> None:
+    payload = engine._analyse_strings_from_index(
+        StringIndex(),
+        mode="both",
+        min_entropy=4.8,
+        max_samples=2,
+        cleartext_only=False,
+        include_https_risk=False,
+        resource_strings_skipped=True,
+    )
+    assert payload["analysis_status"] == "partial"
+    assert payload["resource_strings_skipped"] is True
+
+
+def test_merge_propagates_unavailable_artifact_status() -> None:
+    params = RunParameters(profile="strings", scope="all", scope_label="All apps")
+    merged = merge_string_analysis_payloads(
+        [
+            {
+                "analysis_status": "complete",
+                "counts": {"endpoints": 3},
+                "samples": {},
+                "aggregates": {},
+            },
+            {"analysis_status": "unavailable", "counts": {}, "samples": {}, "aggregates": {}},
+        ],
+        params=params,
+    )
+    assert merged["analysis_status"] == "partial"
+    assert merged["artifact_status_counts"] == {"complete": 1, "unavailable": 1}
+    assert merged["counts"]["endpoints"] == 3
+
+
+def test_lexical_string_preview_is_info_and_unknown_is_visible() -> None:
+    report = StaticAnalysisReport(
+        file_path="/tmp/app.apk",
+        relative_path=None,
+        file_name="app.apk",
+        file_size=123,
+        hashes={},
+        manifest=ManifestSummary(
+            package_name="com.example.app",
+            version_name="1",
+            version_code="1",
+            min_sdk="23",
+            target_sdk="35",
+        ),
+    )
+    _lines, payload, totals = render_app_result(
+        report,
+        signer=None,
+        split_count=1,
+        string_data={
+            "analysis_status": "partial",
+            "counts": {"api_keys": 1, "high_entropy": 1},
+            "selected_samples": {
+                "api_keys": [{"src": "classes.dex", "value_masked": "redacted"}],
+                "high_entropy": [{"src": "classes.dex", "value_masked": "redacted"}],
+            },
+        },
+        duration_seconds=0.1,
+    )
+    candidates = [x for x in payload["baseline"]["findings"] if x["id"] == "BASE-005"]
+    assert candidates
+    assert all(x["severity"] == "Info" for x in candidates)
+    assert any(x["title"] == "String analysis incomplete" for x in candidates)
+    assert totals["Info"] >= 3
+
+
+def test_incremental_merge_preserves_status_denominators() -> None:
+    params = RunParameters(profile="strings", scope="all", scope_label="All apps")
+    first = merge_string_analysis_payloads(
+        [
+            {
+                "analysis_status": "complete",
+                "counts": {"endpoints": 3},
+                "samples": {},
+                "aggregates": {},
+            },
+            {"analysis_status": "unavailable", "counts": {}, "samples": {}, "aggregates": {}},
+        ],
+        params=params,
+    )
+    second = merge_string_analysis_payloads(
+        [
+            first,
+            {
+                "analysis_status": "complete",
+                "counts": {"endpoints": 1},
+                "samples": {},
+                "aggregates": {},
+            },
+        ],
+        params=params,
+    )
+    assert second["analysis_status"] == "partial"
+    assert second["artifact_status_counts"] == {"complete": 2, "unavailable": 1}
+    assert second["artifact_payload_count"] == 3
+    assert second["counts"]["endpoints"] == 4
+
+
+def test_failed_artifact_stays_unavailable_in_merge() -> None:
+    params = RunParameters(profile="strings", scope="all", scope_label="All apps")
+    merged = merge_string_analysis_payloads(
+        [
+            empty_string_analysis_payload(),
+            {"analysis_status": "complete", "counts": {}, "samples": {}, "aggregates": {}},
+        ],
+        params=params,
+    )
+    assert merged["artifact_payload_count"] == 2
+    assert merged["artifact_status_counts"] == {"complete": 1, "unavailable": 1}
+    assert merged["analysis_status"] == "partial"
+
+
+def test_zero_payload_aggregate_has_no_artifact_denominator() -> None:
+    params = RunParameters(profile="strings", scope="all", scope_label="All apps")
+    merged = merge_string_analysis_payloads([], params=params)
+    assert merged["artifact_payload_count"] == 0
+    assert merged["artifact_status_counts"] == {}
+    assert merged["analysis_status"] == "unavailable"

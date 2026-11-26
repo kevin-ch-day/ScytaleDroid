@@ -37,7 +37,9 @@ _SAMPLE_FIELDS = (
 )
 
 
-def empty_string_analysis_payload(*, warning: str | None = None) -> Mapping[str, object]:
+def empty_string_analysis_payload(
+    *, warning: str | None = None, artifact_count: int = 1
+) -> Mapping[str, object]:
     warnings = [warning] if warning else []
     return {
         "counts": {},
@@ -53,6 +55,9 @@ def empty_string_analysis_payload(*, warning: str | None = None) -> Mapping[str,
         "resource_strings_skipped": False,
         "options": {},
         "aggregation_scope": "empty",
+        "analysis_status": "unavailable",
+        "artifact_status_counts": {"unavailable": artifact_count} if artifact_count else {},
+        "artifact_payload_count": artifact_count,
     }
 
 
@@ -150,20 +155,30 @@ def _string_hits_from_samples(
                     src=src,
                     tag=str(entry.get("tag")) if entry.get("tag") is not None else None,
                     sha256=str(entry.get("sha256")) if entry.get("sha256") is not None else None,
-                    masked=str(entry.get("value_masked")) if entry.get("value_masked") is not None else None,
+                    masked=str(entry.get("value_masked"))
+                    if entry.get("value_masked") is not None
+                    else None,
                     finding_type=(
                         str(entry.get("finding_type"))
                         if entry.get("finding_type") is not None
                         else None
                     ),
-                    provider=str(entry.get("provider")) if entry.get("provider") is not None else None,
-                    risk_tag=str(entry.get("risk_tag")) if entry.get("risk_tag") is not None else None,
+                    provider=str(entry.get("provider"))
+                    if entry.get("provider") is not None
+                    else None,
+                    risk_tag=str(entry.get("risk_tag"))
+                    if entry.get("risk_tag") is not None
+                    else None,
                     confidence=(
-                        str(entry.get("confidence")) if entry.get("confidence") is not None else None
+                        str(entry.get("confidence"))
+                        if entry.get("confidence") is not None
+                        else None
                     ),
                     scheme=str(entry.get("scheme")) if entry.get("scheme") is not None else None,
                     root_domain=(
-                        str(entry.get("root_domain")) if entry.get("root_domain") is not None else None
+                        str(entry.get("root_domain"))
+                        if entry.get("root_domain") is not None
+                        else None
                     ),
                     resource_name=(
                         str(entry.get("resource_name"))
@@ -176,7 +191,9 @@ def _string_hits_from_samples(
                         else None
                     ),
                     sample_hash=(
-                        str(entry.get("sample_hash")) if entry.get("sample_hash") is not None else None
+                        str(entry.get("sample_hash"))
+                        if entry.get("sample_hash") is not None
+                        else None
                     ),
                     xref_context=(
                         str(entry.get("xref_context"))
@@ -189,9 +206,7 @@ def _string_hits_from_samples(
                         else None
                     ),
                     posture=(
-                        str(entry.get("posture"))
-                        if entry.get("posture") is not None
-                        else None
+                        str(entry.get("posture")) if entry.get("posture") is not None else None
                     ),
                     ownership_class=(
                         str(entry.get("ownership_class"))
@@ -279,12 +294,16 @@ def _merge_endpoint_roots(payloads: Sequence[Mapping[str, object]]) -> list[dict
                 target_schemes = dict(target.get("schemes") or {})
                 for scheme, count in scheme_counts.items():
                     try:
-                        target_schemes[str(scheme)] = int(target_schemes.get(str(scheme), 0) or 0) + int(count)
+                        target_schemes[str(scheme)] = int(
+                            target_schemes.get(str(scheme), 0) or 0
+                        ) + int(count)
                     except (TypeError, ValueError):
                         continue
                 target["schemes"] = dict(sorted(target_schemes.items()))
             source_types = row.get("source_types")
-            if isinstance(source_types, Sequence) and not isinstance(source_types, (str, bytes, bytearray)):
+            if isinstance(source_types, Sequence) and not isinstance(
+                source_types, (str, bytes, bytearray)
+            ):
                 merged_types = set(target.get("source_types") or [])
                 merged_types.update(str(item) for item in source_types if str(item or "").strip())
                 target["source_types"] = sorted(merged_types)
@@ -294,7 +313,9 @@ def _merge_endpoint_roots(payloads: Sequence[Mapping[str, object]]) -> list[dict
     )
 
 
-def _merge_analytics_ids(payloads: Sequence[Mapping[str, object]]) -> dict[str, list[dict[str, object]]]:
+def _merge_analytics_ids(
+    payloads: Sequence[Mapping[str, object]],
+) -> dict[str, list[dict[str, object]]]:
     merged: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for payload in payloads:
         aggregates = payload.get("aggregates")
@@ -312,11 +333,13 @@ def _merge_analytics_ids(payloads: Sequence[Mapping[str, object]]) -> dict[str, 
                     continue
                 src = str(entry.get("src") or "").strip()
                 ids = entry.get("ids")
-                if not src or not isinstance(ids, Sequence) or isinstance(ids, (str, bytes, bytearray)):
+                if (
+                    not src
+                    or not isinstance(ids, Sequence)
+                    or isinstance(ids, (str, bytes, bytearray))
+                ):
                     continue
-                merged[vendor_key][src].update(
-                    str(item) for item in ids if str(item or "").strip()
-                )
+                merged[vendor_key][src].update(str(item) for item in ids if str(item or "").strip())
     out: dict[str, list[dict[str, object]]] = {}
     for vendor, by_src in merged.items():
         entries: list[dict[str, object]] = []
@@ -414,9 +437,7 @@ def analyse_string_payload(
                 }
             ),
         )
-        return empty_string_analysis_payload(
-            warning=f"{exc.__class__.__name__}: {exc}"
-        )
+        return empty_string_analysis_payload(warning=f"{exc.__class__.__name__}: {exc}")
 
 
 def merge_string_analysis_payloads(
@@ -426,9 +447,34 @@ def merge_string_analysis_payloads(
 ) -> Mapping[str, object]:
     valid_payloads = [payload for payload in payloads if isinstance(payload, Mapping)]
     if not valid_payloads:
-        return empty_string_analysis_payload(warning="no_string_payloads_available")
+        return empty_string_analysis_payload(
+            warning="no_string_payloads_available", artifact_count=0
+        )
     if len(valid_payloads) == 1:
         return valid_payloads[0]
+
+    status_counts: Counter[str] = Counter()
+    for payload in valid_payloads:
+        represented = max(0, int(payload.get("artifact_payload_count", 1)))
+        if not represented:
+            continue
+        nested = _int_mapping(payload.get("artifact_status_counts"))
+        if nested:
+            status_counts.update({key: count for key, count in nested.items() if count > 0})
+        else:
+            status_counts[str(payload.get("analysis_status") or "legacy_unknown")] += represented
+    if not status_counts:
+        analysis_status = "unavailable"
+    elif status_counts.get("unavailable") or status_counts.get("partial"):
+        analysis_status = (
+            "partial"
+            if status_counts.get("complete") or status_counts.get("partial")
+            else "unavailable"
+        )
+    elif status_counts.get("legacy_unknown"):
+        analysis_status = "legacy_unknown"
+    else:
+        analysis_status = "complete"
 
     counts: Counter[str] = Counter()
     extra_counts: Counter[str] = Counter()
@@ -436,6 +482,7 @@ def merge_string_analysis_payloads(
     warnings: list[str] = []
     resource_strings_skipped = False
     regex_skipped = 0
+    noise_recovered_token_hashes: list[Mapping[str, object]] = []
     options: Mapping[str, object] = {}
     selection_params: Mapping[str, object] = {}
 
@@ -443,15 +490,28 @@ def merge_string_analysis_payloads(
         counts.update(_int_mapping(payload.get("counts")))
         extra_counts.update(_int_mapping(payload.get("extra_counts")))
         noise_counts.update(_int_mapping(payload.get("noise_counts")))
+        recovered = payload.get("noise_recovered_token_hashes")
+        if isinstance(recovered, Sequence) and not isinstance(recovered, (str, bytes, bytearray)):
+            for item in recovered:
+                if (
+                    isinstance(item, Mapping)
+                    and item not in noise_recovered_token_hashes
+                    and len(noise_recovered_token_hashes) < 32
+                ):
+                    noise_recovered_token_hashes.append(dict(item))
         regex_skipped += int(payload.get("regex_skipped", 0) or 0)
         warnings.extend(_warnings_list(payload.get("warnings")))
-        resource_strings_skipped = resource_strings_skipped or bool(payload.get("resource_strings_skipped"))
+        resource_strings_skipped = resource_strings_skipped or bool(
+            payload.get("resource_strings_skipped")
+        )
         if not options and isinstance(payload.get("options"), Mapping):
             options = dict(payload.get("options") or {})
         if not selection_params and isinstance(payload.get("selection_params"), Mapping):
             selection_params = dict(payload.get("selection_params") or {})
 
-    counts.setdefault("trailing_punct_trimmed", int(extra_counts.get("trailing_punct_trimmed", 0) or 0))
+    counts.setdefault(
+        "trailing_punct_trimmed", int(extra_counts.get("trailing_punct_trimmed", 0) or 0)
+    )
     merged_samples = _sample_groups(valid_payloads)
     sample_hits = _string_hits_from_samples(merged_samples)
     max_selected = max(1, int(params.string_max_samples or 1))
@@ -473,24 +533,28 @@ def merge_string_analysis_payloads(
     )
 
     artifact_payload_count = sum(
-        max(1, int(payload.get("artifact_payload_count", 1) or 1))
-        for payload in valid_payloads
+        max(0, int(payload.get("artifact_payload_count", 1))) for payload in valid_payloads
     )
 
     return {
         "counts": dict(counts),
         "samples": merged_samples,
         "selected_samples": selected_samples,
-        "selection_params": dict(selection_params) if selection_params else recomputed_selection_params,
+        "selection_params": dict(selection_params)
+        if selection_params
+        else recomputed_selection_params,
         "extra_counts": dict(extra_counts),
         "regex_skipped": regex_skipped,
         "noise_counts": dict(noise_counts),
+        "noise_recovered_token_hashes": noise_recovered_token_hashes,
         "aggregates": _merge_aggregates(valid_payloads),
         "structured": build_bucket_overview(sample_hits, dict(counts)),
         "warnings": _warnings_list(warnings),
         "resource_strings_skipped": resource_strings_skipped,
         "options": merged_options,
         "aggregation_scope": "artifact_merged",
+        "analysis_status": analysis_status,
+        "artifact_status_counts": dict(status_counts),
         # A previously merged payload may be merged again as artifacts are
         # consumed incrementally. Preserve its represented-artifact count
         # instead of counting that aggregate as one artifact.

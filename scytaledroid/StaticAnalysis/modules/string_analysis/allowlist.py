@@ -15,7 +15,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib  # type: ignore
 
 
-DEFAULT_POLICY_ROOT = Path("config/strings")
+DEFAULT_POLICY_ROOT = Path(__file__).resolve().parents[4] / "config" / "strings"
 
 
 @dataclass(frozen=True)
@@ -227,8 +227,7 @@ class NoisePolicy:
             host_registrable=registrable,
         )
         if (context.host_full and context.host_full in self.block_override_full) or (
-            context.host_registrable
-            and context.host_registrable in self.block_override_registrable
+            context.host_registrable and context.host_registrable in self.block_override_registrable
         ):
             return None
         for rule in self.rules:
@@ -296,9 +295,7 @@ def load_noise_policy(path: str | Path | None) -> NoisePolicy:
     default_host_key = str(defaults.get("host_key", "etld_plus_one")).lower()
     if default_host_key not in {"etld_plus_one", "full_host"}:
         default_host_key = "etld_plus_one"
-    default_buckets = tuple(
-        str(bucket).lower() for bucket in defaults.get("buckets", ()) if bucket
-    )
+    default_buckets = tuple(str(bucket).lower() for bucket in defaults.get("buckets", ()) if bucket)
 
     host_groups: MutableMapping[str, HostGroup] = {}
     substring_groups: MutableMapping[str, tuple[str, ...]] = {}

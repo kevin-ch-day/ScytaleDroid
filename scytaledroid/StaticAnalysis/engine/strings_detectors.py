@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 
 from ..modules.string_analysis.constants import (
@@ -46,6 +47,10 @@ _DOCUMENTARY_PATH_MARKERS = (
     "/reference/",
     "/staticdocs/",
 )
+_AWS_SECRET_CONTEXT = re.compile(
+    r"(?:aws[_-]?secret(?:[_-]?access)?[_-]?key|secret[_-]?access[_-]?key|aws[_-]?secret)",
+    re.IGNORECASE,
+)
 
 
 def _sanitize_endpoint_value(value: str) -> tuple[str, bool]:
@@ -53,7 +58,11 @@ def _sanitize_endpoint_value(value: str) -> tuple[str, bool]:
         return value, False
     stripped = strip_wrap_punct(value)
     sanitized = stripped.strip()
-    if sanitized.endswith("]") and "[" in sanitized and sanitized.count("[") == sanitized.count("]"):
+    if (
+        sanitized.endswith("]")
+        and "[" in sanitized
+        and sanitized.count("[") == sanitized.count("]")
+    ):
         return sanitized, sanitized != value
     trimmed = sanitized.rstrip(_TRAILING_ENDPOINT_CHARS).strip()
     if trimmed != sanitized:
@@ -76,7 +85,11 @@ def _detect_endpoints(value: str) -> Iterable[EndpointInfo]:
         lowered = sanitized.lower()
         if any(marker in lowered for marker in _PLACEHOLDER_URL_MARKERS):
             continue
-        if ".example.com" in lowered or lowered.startswith("http://example.com") or lowered.startswith("https://example.com"):
+        if (
+            ".example.com" in lowered
+            or lowered.startswith("http://example.com")
+            or lowered.startswith("https://example.com")
+        ):
             continue
         if ".*" in sanitized or "^" in sanitized or "$" in sanitized:
             continue
@@ -118,7 +131,9 @@ def _detect_cloud_refs(value: str) -> Iterable[CloudReference]:
     lowered = value.lower()
     seen: set[tuple[str, str | None, str | None]] = set()
 
-    def _emit(provider: str, service: str | None, resource: str | None, region: str | None) -> CloudReference | None:
+    def _emit(
+        provider: str, service: str | None, resource: str | None, region: str | None
+    ) -> CloudReference | None:
         key = (provider, service, resource, region)
         if key in seen:
             return None
@@ -232,10 +247,14 @@ def _looks_low_signal_analytics_identifier(vendor: str, identifier: str) -> bool
     return False
 
 
-def _classify_token(value: str) -> Iterable[TokenMatch]:
+def _classify_token(value: str, *, context: str | None = None) -> Iterable[TokenMatch]:
     for key, pattern in API_KEY_PATTERNS.items():
         for match in pattern.findall(value):
             if _looks_dummy(match):
+                continue
+            if key == "aws_secret" and (
+                len(match) != 40 or not _AWS_SECRET_CONTEXT.search(f"{value} {context or ''}")
+            ):
                 continue
             if key == "aws_secret" and _looks_placeholder_secret(match):
                 continue

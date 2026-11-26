@@ -110,7 +110,9 @@ def _detector_severity_map(report: StaticAnalysisReport) -> Mapping[str, str]:
 def _wrap_lines(text: str, *, indent: int = 2, subsequent_indent: int | None = None) -> list[str]:
     initial = " " * indent
     subsequent = " " * (subsequent_indent if subsequent_indent is not None else indent)
-    return fill(text, width=_WIDTH, initial_indent=initial, subsequent_indent=subsequent).splitlines()
+    return fill(
+        text, width=_WIDTH, initial_indent=initial, subsequent_indent=subsequent
+    ).splitlines()
 
 
 def _clean_bool(value: bool | None) -> str:
@@ -213,7 +215,13 @@ def _baseline_findings(
         fix: str,
         evidence: Mapping[str, str],
     ) -> None:
-        effective_severity = severity_lookup.get(str(finding_id)) or _normalise_baseline_severity(severity)
+        # BASE-005 is a lexical preview. A separate detector badge must not
+        # promote its unreviewed string candidates into vulnerability severity.
+        effective_severity = (
+            _normalise_baseline_severity(severity)
+            if finding_id == "BASE-005"
+            else severity_lookup.get(str(finding_id)) or _normalise_baseline_severity(severity)
+        )
         totals[effective_severity] += 1
         findings.append(
             BaselineFinding(
@@ -245,10 +253,13 @@ def _baseline_findings(
             "Review backup policy or disable allowBackup.",
             {"file": "AndroidManifest.xml", "detail": "android:allowBackup"},
         )
+
     # Gated cleartext: require manifest flag + code-path HTTP endpoint
     def _code_http_present() -> bool:
         try:
-            samples = string_data.get("selected_samples") if isinstance(string_data, Mapping) else None
+            samples = (
+                string_data.get("selected_samples") if isinstance(string_data, Mapping) else None
+            )
             if not samples:
                 samples = string_data.get("samples", {}) if isinstance(string_data, Mapping) else {}
             http_samples = (samples.get("http_cleartext") or []) + (samples.get("endpoints") or [])
@@ -259,6 +270,7 @@ def _baseline_findings(
             return False
         except Exception:
             return False
+
     if flags.uses_cleartext_traffic and _code_http_present():
         add(
             "Medium",
@@ -329,7 +341,25 @@ def _baseline_findings(
         )
 
     string_counts = string_data.get("counts", {}) if isinstance(string_data, Mapping) else {}
-    samples_payload = string_data.get("selected_samples") if isinstance(string_data, Mapping) else None
+    if not isinstance(string_counts, Mapping):
+        string_counts = {}
+    string_status = (
+        str(string_data.get("analysis_status") or "legacy_unknown")
+        if isinstance(string_data, Mapping)
+        else "unavailable"
+    )
+    if string_status in {"unavailable", "partial"}:
+        add(
+            "Info",
+            "BASE-005",
+            "String analysis incomplete",
+            "string analysis",
+            "Review parser and coverage errors before interpreting absent string candidates.",
+            {"detail": string_status},
+        )
+    samples_payload = (
+        string_data.get("selected_samples") if isinstance(string_data, Mapping) else None
+    )
     if not samples_payload:
         samples_payload = string_data.get("samples", {}) if isinstance(string_data, Mapping) else {}
     if string_counts.get("api_keys"):
@@ -337,11 +367,11 @@ def _baseline_findings(
         pointer = sample.get("src", "dex strings")
         detail = sample.get("value") or sample.get("value_masked") or "api key"
         add(
-            "Medium",
+            "Info",
             "BASE-005",
-            "Credential-like strings detected",
+            "Credential-shaped string candidates",
             pointer,
-            "Rotate keys and remove hard-coded credentials.",
+            "Review the value, ownership and use before deciding whether rotation is needed.",
             {"dex_sid": pointer, "detail": detail},
         )
     if string_counts.get("endpoints"):
@@ -359,7 +389,7 @@ def _baseline_findings(
             pointer = sample.get("src", "dex strings")
             detail = sample.get("value") or sample.get("value_masked") or "endpoint"
             add(
-                "Low",
+                "Info",
                 "BASE-005",
                 "Endpoint literals present",
                 pointer,
@@ -371,18 +401,20 @@ def _baseline_findings(
         pointer = sample.get("src", "dex strings")
         detail = sample.get("value") or sample.get("value_masked") or "high-entropy"
         add(
-            "Medium",
+            "Info",
             "BASE-005",
-            "High-entropy strings suggest secrets",
+            "High-entropy string candidates",
             pointer,
-            "Audit code for embedded secrets and rotate if necessary.",
+            "Review the value and code context before treating it as a secret.",
             {"dex_sid": pointer, "detail": detail},
         )
 
     ordered = sorted(
         findings,
         key=lambda item: (
-            _SEVERITY_ORDER.index(item.severity) if item.severity in _SEVERITY_ORDER else len(_SEVERITY_ORDER),
+            _SEVERITY_ORDER.index(item.severity)
+            if item.severity in _SEVERITY_ORDER
+            else len(_SEVERITY_ORDER),
             item.finding_id,
             item.title,
         ),
@@ -446,7 +478,9 @@ def _extract_react_native(report: StaticAnalysisReport) -> Mapping[str, object] 
     }
 
 
-def _app_metadata(report: StaticAnalysisReport, *, signer: str | None, split_count: int) -> Mapping[str, object]:
+def _app_metadata(
+    report: StaticAnalysisReport, *, signer: str | None, split_count: int
+) -> Mapping[str, object]:
     manifest = report.manifest
     hashes = dict(sorted(report.hashes.items()))
     ordered_hashes: MutableMapping[str, str] = {}
@@ -509,7 +543,17 @@ def _normalise_string_data(raw: Mapping[str, object]) -> Mapping[str, object]:
     noise_counts_payload = raw.get("noise_counts") if isinstance(raw, Mapping) else {}
     regex_skipped_payload = raw.get("regex_skipped") if isinstance(raw, Mapping) else 0
     aggregates_payload = raw.get("aggregates") if isinstance(raw, Mapping) else {}
-    counts = {bucket: int(counts_payload.get(bucket, 0)) for bucket in BUCKET_ORDER}
+    analysis_status = (
+        str(raw.get("analysis_status") or "legacy_unknown")
+        if isinstance(raw, Mapping)
+        else "unavailable"
+    )
+    counts = (
+        {bucket: int(counts_payload.get(bucket, 0)) for bucket in BUCKET_ORDER}
+        if isinstance(counts_payload, Mapping) and analysis_status != "unavailable"
+        else {}
+    )
+
     def _normalise_samples(payload: object) -> MutableMapping[str, list[Mapping[str, object]]]:
         normalised_samples: MutableMapping[str, list[Mapping[str, object]]] = {}
         if not isinstance(payload, Mapping):
@@ -549,9 +593,7 @@ def _normalise_string_data(raw: Mapping[str, object]) -> Mapping[str, object]:
     options_payload = raw.get("options") if isinstance(raw, Mapping) else {}
     options = options_payload if isinstance(options_payload, Mapping) else {}
     selection_params = (
-        dict(selection_params_payload)
-        if isinstance(selection_params_payload, Mapping)
-        else None
+        dict(selection_params_payload) if isinstance(selection_params_payload, Mapping) else None
     )
 
     buckets_struct = structured.get("buckets")
@@ -586,17 +628,41 @@ def _normalise_string_data(raw: Mapping[str, object]) -> Mapping[str, object]:
         "aggregates": aggregates,
         "structured": structured,
         "options": options,
+        "analysis_status": analysis_status,
+        "artifact_status_counts": raw.get("artifact_status_counts", {})
+        if isinstance(raw, Mapping)
+        else {},
+        "error_stage": raw.get("error_stage") if isinstance(raw, Mapping) else None,
+        "error_type": raw.get("error_type") if isinstance(raw, Mapping) else None,
+        "noise_recovered_token_hashes": raw.get("noise_recovered_token_hashes", ())
+        if isinstance(raw, Mapping)
+        else (),
     }
 
 
 def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool) -> list[str]:
     lines = ["String Analysis"]
+    analysis_status = str(string_payload.get("analysis_status") or "legacy_unknown")
+    if analysis_status in {"unavailable", "partial"}:
+        lines.append(f"  Coverage: {analysis_status}")
+        artifact_status_counts = string_payload.get("artifact_status_counts")
+        if isinstance(artifact_status_counts, Mapping) and artifact_status_counts:
+            lines.append(
+                "  Artifact status: "
+                + ", ".join(
+                    f"{key}={value}" for key, value in sorted(artifact_status_counts.items())
+                )
+            )
+        if string_payload.get("error_stage"):
+            lines.append(f"  Error stage: {string_payload['error_stage']}")
     counts = string_payload.get("counts", {}) if isinstance(string_payload, Mapping) else {}
     extra = string_payload.get("extra_counts", {}) if isinstance(string_payload, Mapping) else {}
     aggregates = string_payload.get("aggregates", {}) if isinstance(string_payload, Mapping) else {}
     structured = string_payload.get("structured", {}) if isinstance(string_payload, Mapping) else {}
     options = string_payload.get("options", {}) if isinstance(string_payload, Mapping) else {}
-    noise_counts = string_payload.get("noise_counts", {}) if isinstance(string_payload, Mapping) else {}
+    noise_counts = (
+        string_payload.get("noise_counts", {}) if isinstance(string_payload, Mapping) else {}
+    )
     try:
         regex_skipped = int(string_payload.get("regex_skipped", 0))
     except Exception:
@@ -629,9 +695,7 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             buckets_data = structured.get("buckets")
             if isinstance(buckets_data, Mapping):
                 structured_buckets = {
-                    key: value
-                    for key, value in buckets_data.items()
-                    if isinstance(value, Mapping)
+                    key: value for key, value in buckets_data.items() if isinstance(value, Mapping)
                 }
         for bucket, total in bucket_totals[:total_limit]:
             label = _bucket_label(bucket)
@@ -645,7 +709,11 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
         if remaining > 0:
             lines.append(f"    (+{remaining} more buckets)")
     else:
-        lines.append("    (no string buckets detected)")
+        lines.append(
+            "    (unavailable)"
+            if analysis_status == "unavailable"
+            else "    (no string buckets detected)"
+        )
 
     extra_pairs = []
     for key, label in (
@@ -682,18 +750,14 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
         if noise_pairs:
             lines.append("")
             lines.append("  Noise gate")
-            lines.extend(
-                _wrap_lines("  ".join(noise_pairs), indent=4, subsequent_indent=6)
-            )
+            lines.extend(_wrap_lines("  ".join(noise_pairs), indent=4, subsequent_indent=6))
 
     structured_buckets: Mapping[str, Mapping[str, object]] = {}
     if isinstance(structured, Mapping):
         buckets_data = structured.get("buckets")
         if isinstance(buckets_data, Mapping):
             structured_buckets = {
-                key: value
-                for key, value in buckets_data.items()
-                if isinstance(value, Mapping)
+                key: value for key, value in buckets_data.items() if isinstance(value, Mapping)
             }
 
     def _bucket_priority(key: str) -> int:
@@ -717,7 +781,9 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
     # (endpoints roots, cleartext list, high-entropy samples, analytics IDs).
     _skip_detailed_buckets = {"endpoints", "http_cleartext", "high_entropy", "analytics_ids"}
     highlight_keys = [
-        key for key in sorted_bucket_keys if _bucket_highlight(key) and key not in _skip_detailed_buckets
+        key
+        for key in sorted_bucket_keys
+        if _bucket_highlight(key) and key not in _skip_detailed_buckets
     ]
     additional_keys = [key for key in sorted_bucket_keys if key not in highlight_keys]
 
@@ -728,12 +794,12 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             continue
         total = int(summary.get("total", 0))
         unique = int(summary.get("unique_values", 0))
-        source_types = summary.get("source_types") if isinstance(summary.get("source_types"), Mapping) else {}
+        source_types = (
+            summary.get("source_types") if isinstance(summary.get("source_types"), Mapping) else {}
+        )
         if isinstance(source_types, Mapping):
             source_breakdown = [
-                (str(name), int(value))
-                for name, value in source_types.items()
-                if int(value)
+                (str(name), int(value)) for name, value in source_types.items() if int(value)
             ]
             source_breakdown.sort(key=lambda item: (-item[1], item[0]))
         else:
@@ -757,8 +823,14 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             preview = preview_text(display_value or "(empty)")
             count = int(entry.get("count", 0))
             parts = [f"{preview} ×{count}"]
-            sources_list = entry.get("sources") if isinstance(entry.get("sources"), Sequence) else []
-            source_total = int(entry.get("source_total", len(sources_list))) if entry.get("source_total") is not None else len(sources_list)
+            sources_list = (
+                entry.get("sources") if isinstance(entry.get("sources"), Sequence) else []
+            )
+            source_total = (
+                int(entry.get("source_total", len(sources_list)))
+                if entry.get("source_total") is not None
+                else len(sources_list)
+            )
             if sources_list:
                 src_preview = ", ".join(str(src) for src in sources_list[:2])
                 extra_sources = max(source_total - len(sources_list[:2]), 0)
@@ -768,10 +840,14 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             tags_list = entry.get("tags") if isinstance(entry.get("tags"), Sequence) else []
             if tags_list:
                 parts.append("Tags: " + ", ".join(str(tag) for tag in tags_list[:2]))
-            providers_list = entry.get("providers") if isinstance(entry.get("providers"), Sequence) else []
+            providers_list = (
+                entry.get("providers") if isinstance(entry.get("providers"), Sequence) else []
+            )
             if providers_list:
                 parts.append("Providers: " + ", ".join(str(p) for p in providers_list[:2]))
-            risks_list = entry.get("risk_tags") if isinstance(entry.get("risk_tags"), Sequence) else []
+            risks_list = (
+                entry.get("risk_tags") if isinstance(entry.get("risk_tags"), Sequence) else []
+            )
             if risks_list:
                 parts.append("Risk: " + ", ".join(str(r) for r in risks_list[:2]))
             confidence = example.get("confidence") if isinstance(example, Mapping) else None
@@ -793,9 +869,7 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             summary = structured_buckets[bucket]
             total = int(summary.get("total", 0))
             unique = int(summary.get("unique_values", 0))
-            lines.append(
-                f"    {_bucket_label(bucket)}: total={total}, unique={unique}"
-            )
+            lines.append(f"    {_bucket_label(bucket)}: total={total}, unique={unique}")
 
     endpoint_roots = []
     if isinstance(aggregates, Mapping):
@@ -888,7 +962,11 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
 
     if api_payload:
         if not verbose_output:
-            api_payload = [entry for entry in api_payload if str(entry.get("confidence") or "").lower() == "high"]
+            api_payload = [
+                entry
+                for entry in api_payload
+                if str(entry.get("confidence") or "").lower() == "high"
+            ]
         if not api_payload:
             pass
     if api_payload:
@@ -990,7 +1068,9 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
         vendor_limit = max(sample_limit, 3)
         shown_vendors = analytics_payload[:vendor_limit]
         for vendor, entries, _total_ids in shown_vendors:
-            all_ids = sorted({identifier for entry in entries for identifier in entry.get("ids", [])})
+            all_ids = sorted(
+                {identifier for entry in entries for identifier in entry.get("ids", [])}
+            )
             if not all_ids:
                 continue
             display_ids = all_ids[:sample_limit]
@@ -1022,10 +1102,14 @@ def _string_lines(string_payload: Mapping[str, object], *, verbose_output: bool)
             pair_payload = [entry for entry in pair_entries if isinstance(entry, Mapping)]
         actionable_entries = aggregates.get("actionable_strings")
         if isinstance(actionable_entries, Sequence):
-            actionable_payload = [entry for entry in actionable_entries if isinstance(entry, Mapping)]
+            actionable_payload = [
+                entry for entry in actionable_entries if isinstance(entry, Mapping)
+            ]
         exploratory_entries = aggregates.get("exploratory_strings")
         if isinstance(exploratory_entries, Sequence):
-            exploratory_payload = [entry for entry in exploratory_entries if isinstance(entry, Mapping)]
+            exploratory_payload = [
+                entry for entry in exploratory_entries if isinstance(entry, Mapping)
+            ]
         posture_map = aggregates.get("posture_counts")
         if isinstance(posture_map, Mapping):
             posture_counts = posture_map
@@ -1165,10 +1249,8 @@ def render_app_result(
 
     lines.append("")
     lines.append("Exported Components (no permission / weak ACL)")
-    counts_line = (
-        "  Activities: {activities}   Services: {services}   Receivers: {receivers}   Providers: {providers}".format(
-            **exports
-        )
+    counts_line = "  Activities: {activities}   Services: {services}   Receivers: {receivers}   Providers: {providers}".format(
+        **exports
     )
     lines.append(counts_line)
 
@@ -1207,7 +1289,9 @@ def render_app_result(
             info = counts_map.get("Info", 0)
             status = "PASS"
             quality = data.get("quality") if isinstance(data.get("quality"), Mapping) else {}
-            coverage_status = quality.get("coverage_status") if isinstance(quality, Mapping) else None
+            coverage_status = (
+                quality.get("coverage_status") if isinstance(quality, Mapping) else None
+            )
             if coverage_status == "no_data":
                 status = "NO DATA"
             elif high:
@@ -1227,9 +1311,7 @@ def render_app_result(
             bands_map = data.get("bands") if isinstance(data.get("bands"), Counter) else {}
             order = ("Critical", "High", "Medium", "Low", "None")
             band_parts = [
-                f"{label[0]}:{int(bands_map[label])}"
-                for label in order
-                if bands_map.get(label)
+                f"{label[0]}:{int(bands_map[label])}" for label in order if bands_map.get(label)
             ]
             band_display = ", ".join(band_parts) if band_parts else "—"
             risk_value = quality.get("risk_index") if isinstance(quality, Mapping) else None
@@ -1245,7 +1327,11 @@ def render_app_result(
             basis_display = "   —   "
             components = quality.get("risk_components") if isinstance(quality, Mapping) else None
             if isinstance(components, Mapping):
-                inputs = components.get("inputs") if isinstance(components.get("inputs"), Mapping) else None
+                inputs = (
+                    components.get("inputs")
+                    if isinstance(components.get("inputs"), Mapping)
+                    else None
+                )
                 if isinstance(inputs, Mapping):
                     sev = inputs.get("severity_density_norm")
                     band_val = inputs.get("cvss_band_score")

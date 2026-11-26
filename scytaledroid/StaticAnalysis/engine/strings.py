@@ -23,6 +23,7 @@ from ..modules.string_analysis import (
     build_bucket_overview,
     build_string_index,
     enrich_hit,
+    has_strong_secret_signal,
     should_skip_split_regex_work,
 )
 from ..modules.string_analysis.allowlist import DEFAULT_POLICY_ROOT, load_noise_policy
@@ -158,9 +159,7 @@ def _looks_script_blob(value: str) -> bool:
     lowered = stripped.lower()
     if any(marker in lowered for marker in _SCRIPT_BLOB_HINTS):
         return True
-    punctuation = sum(
-        1 for char in stripped if not char.isalnum() and not char.isspace()
-    )
+    punctuation = sum(1 for char in stripped if not char.isalnum() and not char.isspace())
     whitespace = sum(1 for char in stripped if char.isspace())
     length = len(stripped)
     if length >= 256 and whitespace > 0:
@@ -183,9 +182,7 @@ def _looks_secret_shaped(value: str) -> bool:
     alnum = sum(1 for char in stripped if char.isalnum())
     if alnum < 12:
         return False
-    allowed = sum(
-        1 for char in stripped if char.isalnum() or char in "_:/+=.@$,-"
-    )
+    allowed = sum(1 for char in stripped if char.isalnum() or char in "_:/+=.@$,-")
     return allowed / len(stripped) >= 0.9
 
 
@@ -222,11 +219,7 @@ def _string_warning_log_context(
         "artifact_total",
         "is_split_member",
     )
-    return {
-        key: artifact_context[key]
-        for key in keys
-        if artifact_context.get(key) is not None
-    }
+    return {key: artifact_context[key] for key in keys if artifact_context.get(key) is not None}
 
 
 def _should_emit_high_entropy_hit(
@@ -293,8 +286,25 @@ def _analyse_strings_from_index(
     samples: dict[str, list[StringHit]] = defaultdict(list)
     noise_counts: Counter[str] = Counter()
     regex_skipped = 0
+    noise_recovered_token_hashes: list[dict[str, object]] = []
 
-    policy = load_noise_policy(DEFAULT_POLICY_ROOT)
+    policy_file = (
+        DEFAULT_POLICY_ROOT / "noise.toml" if DEFAULT_POLICY_ROOT.is_dir() else DEFAULT_POLICY_ROOT
+    )
+    try:
+        if not policy_file.is_file():
+            raise FileNotFoundError("string noise policy unavailable")
+        policy = load_noise_policy(DEFAULT_POLICY_ROOT)
+    except Exception as exc:
+        return {
+            "analysis_status": "unavailable",
+            "error_stage": "load_noise_policy",
+            "error_type": type(exc).__name__,
+            "counts": {},
+            "samples": {},
+            "aggregates": {},
+            "warnings": bounds_warnings,
+        }
 
     endpoint_totals: Counter[str] = Counter()
     endpoint_by_root: MutableMapping[str, Counter[str]] = defaultdict(Counter)
@@ -329,6 +339,28 @@ def _analyse_strings_from_index(
         if noise_tag:
             noise_counts[noise_tag] += 1
         skip_regex = endpoint_skip or bool(noise_tag)
+        token_noise_override = bool(
+            noise_tag and not endpoint_skip and has_strong_secret_signal(entry)
+        )
+        if not endpoint_skip and (not noise_tag or token_noise_override):
+            token_candidates = tuple(
+                _classify_token(value, context=f"{entry.context or ''} {entry.origin}")
+            )
+        else:
+            token_candidates = ()
+        if token_noise_override:
+            for token in token_candidates:
+                extra_counts["api_key_candidates_recovered_from_noise"] += 1
+                if len(noise_recovered_token_hashes) < 32:
+                    noise_recovered_token_hashes.append(
+                        {
+                            "value_sha256": entry.sha256,
+                            "source": entry.origin,
+                            "source_sha256": entry.source_sha256,
+                            "byte_offset": entry.byte_offset,
+                            "token_type": token.token_type,
+                        }
+                    )
 
         if not endpoint_skip:
             for endpoint in _detect_endpoints(value):
@@ -360,11 +392,11 @@ def _analyse_strings_from_index(
                 endpoint_totals.update(endpoint.categories)
                 if endpoint.root_domain:
                     endpoint_by_root[endpoint.root_domain].update({endpoint.scheme or "other": 1})
-                if "http_cleartext" in endpoint.categories and endpoint.risk_tag == "http_cleartext":
-                    if (
-                        endpoint.root_domain
-                        and endpoint.root_domain.lower() in DOCUMENTARY_ROOTS
-                    ):
+                if (
+                    "http_cleartext" in endpoint.categories
+                    and endpoint.risk_tag == "http_cleartext"
+                ):
+                    if endpoint.root_domain and endpoint.root_domain.lower() in DOCUMENTARY_ROOTS:
                         continue
                     confidence = "high"
                     if endpoint.root_domain:
@@ -457,8 +489,8 @@ def _analyse_strings_from_index(
                 counts["cloud_refs"] += 1
                 cloud_hits.append((hit, cloud.region))
 
-        if not skip_regex:
-            for token in _classify_token(value):
+        if token_candidates:
+            for token in token_candidates:
                 masked = _mask_value(token.value)
                 hit = StringHit(
                     bucket="api_keys",
@@ -469,7 +501,9 @@ def _analyse_strings_from_index(
                     masked=masked,
                     finding_type="api_key",
                     provider=token.provider,
-                    risk_tag="token_candidate",
+                    risk_tag="token_candidate_noise_override"
+                    if token_noise_override
+                    else "token_candidate",
                     confidence=token.confidence,
                     scheme=None,
                     root_domain=None,
@@ -564,15 +598,17 @@ def _analyse_strings_from_index(
             extra_counts["jwt_candidate"] += 1
 
     enriched_sample_hits, pair_matches = apply_pair_enrichment(samples)
-    samples = defaultdict(list, {bucket: list(hits) for bucket, hits in enriched_sample_hits.items()})
-    entropy_high_samples = [hit for hit in samples.get("high_entropy", []) if hit.tag == "entropy_high"]
+    samples = defaultdict(
+        list, {bucket: list(hits) for bucket, hits in enriched_sample_hits.items()}
+    )
+    entropy_high_samples = [
+        hit for hit in samples.get("high_entropy", []) if hit.tag == "entropy_high"
+    ]
     api_key_hits = list(samples.get("api_keys", []))
     endpoint_cleartext = list(samples.get("http_cleartext", []))
 
     raw_samples: dict[str, list[StringHit]] = {
-        bucket: list(samples.get(bucket, []))
-        for bucket in BUCKET_ORDER
-        if samples.get(bucket)
+        bucket: list(samples.get(bucket, [])) for bucket in BUCKET_ORDER if samples.get(bucket)
     }
 
     ordered_samples: dict[str, list[Mapping[str, object]]] = {}
@@ -643,6 +679,7 @@ def _analyse_strings_from_index(
         "extra_counts": dict(extra_counts),
         "regex_skipped": regex_skipped,
         "noise_counts": dict(noise_counts),
+        "noise_recovered_token_hashes": noise_recovered_token_hashes,
         "aggregates": aggregates,
         "structured": structured,
         "warnings": bounds_warnings,
@@ -654,6 +691,7 @@ def _analyse_strings_from_index(
             "mode": mode,
             "https_in_risk": include_https_risk,
         },
+        "analysis_status": "partial" if resource_strings_skipped or bounds_warnings else "complete",
     }
 
 
@@ -671,8 +709,15 @@ def analyse_strings(
 
     try:
         apk, initial_warnings = open_apk_safely(apk_path)
-    except Exception:
-        return {"counts": {bucket: 0 for bucket in BUCKET_ORDER}, "samples": {}, "aggregates": {}}
+    except Exception as exc:
+        return {
+            "analysis_status": "unavailable",
+            "error_stage": "open_apk",
+            "error_type": type(exc).__name__,
+            "counts": {},
+            "samples": {},
+            "aggregates": {},
+        }
 
     bounds_warnings: list[str] = []
     if initial_warnings:
@@ -687,7 +732,9 @@ def analyse_strings(
                 lambda: build_string_index(
                     apk,
                     include_resources=include_resources,
-                    is_split_member=bool(artifact_context and artifact_context.get("is_split_member")),
+                    is_split_member=bool(
+                        artifact_context and artifact_context.get("is_split_member")
+                    ),
                     split_member_policy="lightweight",
                     log_context=_string_warning_log_context(artifact_context),
                 )
@@ -714,9 +761,12 @@ def analyse_strings(
                     }
                 ),
             )
-    except Exception:
+    except Exception as exc:
         return {
-            "counts": {bucket: 0 for bucket in BUCKET_ORDER},
+            "analysis_status": "unavailable",
+            "error_stage": "build_string_index",
+            "error_type": type(exc).__name__,
+            "counts": {},
             "samples": {},
             "aggregates": {},
             "warnings": bounds_warnings,
