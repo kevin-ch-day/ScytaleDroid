@@ -188,6 +188,9 @@ class StringMatcher:
                 entry.origin_type,
                 entry.source_sha256,
                 entry.byte_offset,
+                entry.apk_offset_kind,
+                entry.dex_id,
+                entry.locale_qualifier,
                 entry.sha256,
                 record.fragment,
             )

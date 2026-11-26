@@ -85,6 +85,27 @@ def test_matcher_preserves_equal_values_from_distinct_provenance() -> None:
             IndexedString(
                 value=value, origin="assets/config.json", origin_type="asset", byte_offset=10
             ),
+            IndexedString(
+                value=value,
+                origin="classes.dex",
+                origin_type="code",
+                byte_offset=10,
+                dex_id=2,
+            ),
+            IndexedString(
+                value=value,
+                origin="res/values/strings.xml",
+                origin_type="resource",
+                byte_offset=10,
+                locale_qualifier="fr",
+            ),
+            IndexedString(
+                value=value,
+                origin="res/values/strings.xml",
+                origin_type="resource",
+                byte_offset=10,
+                locale_qualifier="en",
+            ),
         )
     )
     pattern = StringPattern(
@@ -93,9 +114,9 @@ def test_matcher_preserves_equal_values_from_distinct_provenance() -> None:
         pattern=re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
     )
     batch = StringMatcher(index, patterns=(pattern,)).match()
-    assert batch.accepted_total == 3
-    assert batch.groups["google_api_key"].candidate_count == 3
-    assert batch.groups["google_api_key"].raw_match_count == 3
+    assert batch.accepted_total == 6
+    assert batch.groups["google_api_key"].candidate_count == 6
+    assert batch.groups["google_api_key"].raw_match_count == 6
 
 
 def test_missing_string_index_is_error_not_clean_secret_result() -> None:
