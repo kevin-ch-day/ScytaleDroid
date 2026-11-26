@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ...core import StaticAnalysisReport
 from ...core.repository import ArtifactGroup
+from ...core.version import DEFAULT_ANALYSIS_VERSION
 from ...session import make_session_stamp
 
 
@@ -67,6 +68,7 @@ def _default_run_map_overwrite() -> bool:
 
 def _default_show_splits() -> bool:
     return _env_flag("SCYTALEDROID_STATIC_SHOW_SPLITS", False)
+
 
 def _default_scan_splits() -> bool:
     # Default to scanning split artifacts in interactive mode. Batch dataset runs can override.
@@ -125,17 +127,15 @@ class RunParameters:
     scope: str
     scope_label: str
     analysis_version: str = field(
-        default_factory=lambda: os.getenv("SCYTALEDROID_PIPELINE_VERSION") or "2.0.0-alpha"
+        default_factory=lambda: (
+            os.getenv("SCYTALEDROID_PIPELINE_VERSION") or DEFAULT_ANALYSIS_VERSION
+        )
     )
     catalog_versions: str | None = field(
         default_factory=lambda: os.getenv("SCYTALEDROID_CATALOG_VERSIONS")
     )
-    config_hash: str | None = field(
-        default_factory=lambda: os.getenv("SCYTALEDROID_CONFIG_HASH")
-    )
-    study_tag: str | None = field(
-        default_factory=lambda: os.getenv("SCYTALEDROID_STUDY_TAG")
-    )
+    config_hash: str | None = field(default_factory=lambda: os.getenv("SCYTALEDROID_CONFIG_HASH"))
+    study_tag: str | None = field(default_factory=lambda: os.getenv("SCYTALEDROID_STUDY_TAG"))
     run_signature_version: str = field(default_factory=_default_run_signature_version)
     persistence_ready: bool = field(default_factory=_default_persistence_ready)
     paper_grade_requested: bool = field(default_factory=_default_paper_grade_requested)

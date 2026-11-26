@@ -44,9 +44,7 @@ class PipelineArtifacts:
     metrics: Mapping[str, Mapping[str, object]]
     summary: Mapping[str, object]
     reproducibility_bundle: Mapping[str, object]
-    matrices: Mapping[str, Mapping[str, Mapping[str, int]]] = field(
-        default_factory=dict
-    )
+    matrices: Mapping[str, Mapping[str, Mapping[str, int]]] = field(default_factory=dict)
     indicators: Mapping[str, float] = field(default_factory=dict)
     workload: Mapping[str, object] = field(default_factory=dict)
 
@@ -66,9 +64,7 @@ def build_pipeline_trace(
             "duration": float(result.duration_sec or 0.0),
         }
 
-        severity_counts = Counter(
-            finding.severity_gate.value for finding in result.findings
-        )
+        severity_counts = Counter(finding.severity_gate.value for finding in result.findings)
         if severity_counts:
             entry["severity"] = {
                 label: severity_counts[label]
@@ -138,9 +134,7 @@ def build_pipeline_summary(results: Sequence[DetectorResult]) -> Mapping[str, ob
 
     severity_counter: Counter[str] = Counter()
     for result in results:
-        severity_counter.update(
-            finding.severity_gate.value for finding in result.findings
-        )
+        severity_counter.update(finding.severity_gate.value for finding in result.findings)
         metrics_payload = _serialise_metrics(result.metrics)
         error_text = _first_non_empty(
             metrics_payload.get("error"),
@@ -237,8 +231,7 @@ def build_pipeline_summary(results: Sequence[DetectorResult]) -> Mapping[str, ob
     if skipped_details:
         summary["skipped_detectors"] = skipped_details
         skip_classes = Counter(
-            classify_detector_skip_reason(row.get("reason"))
-            for row in skipped_details
+            classify_detector_skip_reason(row.get("reason")) for row in skipped_details
         )
         summary["non_placeholder_skip_class_counts"] = {
             key: int(value) for key, value in sorted(skip_classes.items())
@@ -361,8 +354,7 @@ def build_diff_basis(context: DetectorContext) -> Mapping[str, object]:
             "custom": sorted(context.permissions.custom),
         },
         "exported_components": {
-            key: sorted(values)
-            for key, values in context.exported_components.to_dict().items()
+            key: sorted(values) for key, values in context.exported_components.to_dict().items()
         },
     }
 
@@ -380,9 +372,7 @@ def build_diff_basis(context: DetectorContext) -> Mapping[str, object]:
         basis["custom_permissions"] = {
             name: {
                 "protection_levels": tuple(
-                    str(value)
-                    for value in definition.get("protection_levels", ())
-                    if value
+                    str(value) for value in definition.get("protection_levels", ()) if value
                 ),
                 "group": definition.get("group"),
             }
@@ -403,8 +393,7 @@ def build_diff_basis(context: DetectorContext) -> Mapping[str, object]:
             host_map = surface.get("hosts")
             if isinstance(host_map, Mapping):
                 hosts = {
-                    kind: sorted(map(str, host_map.get(kind, ())))
-                    for kind in ("http", "https")
+                    kind: sorted(map(str, host_map.get(kind, ()))) for kind in ("http", "https")
                 }
         nsc = network_metrics.get("NSC")
         basis["network_surface"] = {
@@ -417,7 +406,7 @@ def build_diff_basis(context: DetectorContext) -> Mapping[str, object]:
         secret_types = secrets_metrics.get("secret_types")
         if isinstance(secret_types, Mapping):
             basis["secrets"] = {
-                str(name): int(data.get("found", 0))
+                str(name): int(data.get("accepted_after_validation", 0))
                 for name, data in secret_types.items()
                 if isinstance(data, Mapping)
             }
@@ -426,9 +415,7 @@ def build_diff_basis(context: DetectorContext) -> Mapping[str, object]:
     if isinstance(storage_metrics, Mapping):
         basis["storage"] = {
             "allow_backup": storage_metrics.get("allow_backup"),
-            "legacy_external_storage": storage_metrics.get(
-                "legacy_external_storage"
-            ),
+            "legacy_external_storage": storage_metrics.get("legacy_external_storage"),
             "sensitive_keys": storage_metrics.get("sensitive_keys", 0),
         }
 
@@ -508,10 +495,7 @@ def _serialise_metric_value(value: object) -> object:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Mapping):
-        return {
-            str(k): _serialise_metric_value(v)
-            for k, v in value.items()
-        }
+        return {str(k): _serialise_metric_value(v) for k, v in value.items()}
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         return [str(item) for item in value]
     return str(value)

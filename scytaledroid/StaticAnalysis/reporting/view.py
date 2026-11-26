@@ -116,7 +116,9 @@ def build_report_view(report: StaticAnalysisReport) -> Mapping[str, Any]:
         "run": {
             "profile": metadata.get("run_profile") or report.scan_profile or "quick",
             "verbosity": metadata.get("run_verbosity") or "summary",
-            "evidence_limit": metadata.get("evidence_limit") or metadata.get("run_evidence_limit") or "—",
+            "evidence_limit": metadata.get("evidence_limit")
+            or metadata.get("run_evidence_limit")
+            or "—",
             "toolchain": toolchain,
             "parser_provenance": parser_provenance,
             "timestamp_utc": timestamp_utc,
@@ -265,12 +267,15 @@ def _normalise_parser_provenance(metadata: Mapping[str, Any]) -> Mapping[str, An
         "resource_string_fallback_used": bool(parser.get("resource_string_fallback_used")),
         "resource_string_fallback_count": int(parser.get("resource_string_fallback_count") or 0),
         "resource_bounds_warning_count": int(parser.get("resource_bounds_warning_count") or 0),
-        "resource_bounds_warning_severity": parser.get("resource_bounds_warning_severity") or "none",
+        "resource_bounds_warning_severity": parser.get("resource_bounds_warning_severity")
+        or "none",
         "resource_bounds_warning_kind": parser.get("resource_bounds_warning_kind") or "none",
         "resource_parse_state": parser.get("resource_parse_state") or "none",
         "resource_parse_partial": bool(parser.get("resource_parse_partial")),
         "resource_reparse_candidate": bool(parser.get("resource_reparse_candidate")),
-        "label_source": parser.get("label_source") or metadata.get("label_fallback") or "androguard",
+        "label_source": parser.get("label_source")
+        or metadata.get("label_fallback")
+        or "androguard",
         "string_index_source": parser.get("string_index_source") or "—",
         "aapt2_available": bool(parser.get("aapt2_available")),
     }
@@ -481,7 +486,9 @@ def _serialise_permission_profile(profile: Mapping[str, Any] | None) -> Mapping[
         "is_special_access": _profile_flag(profile, "is_special_access"),
         "flagged_normal_class": profile.get("flagged_normal_class"),
         "is_scored_flagged_normal": _profile_flag(profile, "is_scored_flagged_normal"),
-        "severity": profile.get("severity") if isinstance(profile.get("severity"), (int, float)) else 0,
+        "severity": profile.get("severity")
+        if isinstance(profile.get("severity"), (int, float))
+        else 0,
         "catalog_source": profile.get("catalog_source"),
         "authority_class": profile.get("authority_class"),
         "background_permission": profile.get("background_permission"),
@@ -522,7 +529,9 @@ def _build_network_payload(report: StaticAnalysisReport) -> Mapping[str, Any]:
     uses_cleartext = manifest_flags.uses_cleartext_traffic
     nsc = manifest_flags.network_security_config or "—"
 
-    tls_notes = metrics.get("TLS overrides") if isinstance(metrics.get("TLS overrides"), Mapping) else {}
+    tls_notes = (
+        metrics.get("TLS overrides") if isinstance(metrics.get("TLS overrides"), Mapping) else {}
+    )
     pinning = "Yes" if tls_notes and tls_notes.get("Certificate pinning") else "—"
 
     return {
@@ -567,7 +576,11 @@ def _collect_secret_rows(report: StaticAnalysisReport) -> list[Mapping[str, Any]
         if "secret" not in (finding.tags or ()):  # type: ignore[arg-type]
             continue
         severity = finding.severity_gate.value
-        if severity not in {SeverityLevel.P0.value, SeverityLevel.P1.value}:
+        if severity not in {
+            SeverityLevel.P0.value,
+            SeverityLevel.P1.value,
+            SeverityLevel.NOTE.value,
+        }:
             continue
         pointer = finding.evidence[0] if finding.evidence else None
         location = pointer.location if pointer else "—"
@@ -581,18 +594,23 @@ def _collect_secret_rows(report: StaticAnalysisReport) -> list[Mapping[str, Any]
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
-        pattern_name = finding.metrics.get("pattern") if isinstance(finding.metrics, Mapping) else None
+        pattern_name = (
+            finding.metrics.get("pattern") if isinstance(finding.metrics, Mapping) else None
+        )
         entries.append(
             {
                 "type": pattern_name or finding.title or "secret",
                 "location": location,
                 "value_hash": value_hash,
                 "severity": severity,
+                "claim_level": "candidate" if severity == SeverityLevel.NOTE.value else "finding",
             }
         )
 
     entries.sort(key=lambda entry: (entry["severity"], entry["type"]))
     return entries
+
+
 def _format_generated_timestamp(timestamp: str | None) -> str:
     if not timestamp:
         return datetime.now(UTC).strftime(_DEFAULT_TIME_FORMAT)

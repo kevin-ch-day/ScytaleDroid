@@ -2,6 +2,9 @@
 
 import base64
 import hashlib
+import re
+from pathlib import Path
+from types import SimpleNamespace
 
 from scytaledroid.StaticAnalysis.cli.core.models import RunParameters
 from scytaledroid.StaticAnalysis.cli.execution.string_analysis_payload import (
@@ -9,7 +12,12 @@ from scytaledroid.StaticAnalysis.cli.execution.string_analysis_payload import (
     merge_string_analysis_payloads,
 )
 from scytaledroid.StaticAnalysis.cli.views.renderers.summary_render import render_app_result
+from scytaledroid.StaticAnalysis.core.context import AnalysisConfig
+from scytaledroid.StaticAnalysis.core.context_builders import derive_run_id
+from scytaledroid.StaticAnalysis.core.findings import Badge, SeverityLevel
 from scytaledroid.StaticAnalysis.core.models import ManifestSummary, StaticAnalysisReport
+from scytaledroid.StaticAnalysis.core.version import DEFAULT_ANALYSIS_VERSION
+from scytaledroid.StaticAnalysis.detectors.secrets import SecretsDetector
 from scytaledroid.StaticAnalysis.engine import strings as engine
 from scytaledroid.StaticAnalysis.engine.strings_detectors import _classify_token
 from scytaledroid.StaticAnalysis.modules.string_analysis.allowlist import (
@@ -20,6 +28,8 @@ from scytaledroid.StaticAnalysis.modules.string_analysis.indexing.models import 
     IndexedString,
     StringIndex,
 )
+from scytaledroid.StaticAnalysis.modules.string_analysis.matcher import StringMatcher
+from scytaledroid.StaticAnalysis.modules.string_analysis.patterns.base import StringPattern
 
 
 def test_default_noise_policy_is_cwd_independent(tmp_path, monkeypatch) -> None:
@@ -27,6 +37,18 @@ def test_default_noise_policy_is_cwd_independent(tmp_path, monkeypatch) -> None:
     assert DEFAULT_POLICY_ROOT.is_absolute()
     assert DEFAULT_POLICY_ROOT.is_dir()
     assert load_noise_policy(DEFAULT_POLICY_ROOT).rules
+
+
+def test_changed_static_method_uses_distinct_run_identity(monkeypatch) -> None:
+    monkeypatch.delenv("SCYTALEDROID_PIPELINE_VERSION", raising=False)
+    assert AnalysisConfig().analysis_version == DEFAULT_ANALYSIS_VERSION
+    assert (
+        RunParameters(profile="full", scope="all", scope_label="All apps").analysis_version
+        == DEFAULT_ANALYSIS_VERSION
+    )
+    old = derive_run_id("a" * 64, AnalysisConfig(analysis_version="2.0.0-alpha"))
+    new = derive_run_id("a" * 64, AnalysisConfig())
+    assert old != new
 
 
 def test_missing_policy_is_unavailable_not_unbound(tmp_path, monkeypatch) -> None:
@@ -52,6 +74,163 @@ def test_aws_secret_attribution_requires_exact_shape_and_context() -> None:
     contextual = list(_classify_token(candidate, context="aws_secret_access_key"))
     assert len(contextual) == 1
     assert contextual[0].token_type == "aws_secret"
+
+
+def test_matcher_preserves_equal_values_from_distinct_provenance() -> None:
+    value = "AIza" + "0123456789abcdefghijklmnopqrstuvwxy"
+    index = StringIndex(
+        strings=(
+            IndexedString(value=value, origin="classes.dex", origin_type="code", byte_offset=10),
+            IndexedString(value=value, origin="classes.dex", origin_type="code", byte_offset=20),
+            IndexedString(
+                value=value, origin="assets/config.json", origin_type="asset", byte_offset=10
+            ),
+        )
+    )
+    pattern = StringPattern(
+        name="google_api_key",
+        description="Google API key candidate",
+        pattern=re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
+    )
+    batch = StringMatcher(index, patterns=(pattern,)).match()
+    assert batch.accepted_total == 3
+    assert batch.groups["google_api_key"].candidate_count == 3
+    assert batch.groups["google_api_key"].raw_match_count == 3
+
+
+def test_missing_string_index_is_error_not_clean_secret_result() -> None:
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=None,
+        metadata={"string_index_error": "decoder failed"},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.status is Badge.ERROR
+    assert result.metrics["analysis_status"] == "unavailable"
+    assert result.metrics["reason_code"] == "string_index_failed"
+
+
+def test_lightweight_empty_split_is_partial_not_clean() -> None:
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=StringIndex(),
+        metadata={"string_index_mode": "split_lightweight"},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.status is Badge.INFO
+    assert result.metrics["analysis_status"] == "partial"
+
+
+def test_all_prefiltered_split_entries_report_partial_coverage() -> None:
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=StringIndex(
+            strings=(
+                IndexedString(
+                    value="QWERTYUIOPASDFGHJKLZXCVBNM1234567890qwertyuiopasdfghjklzxcvbnm",
+                    origin="lib/arm64-v8a/libnoise.so",
+                    origin_type="native",
+                    confidence="low",
+                ),
+            )
+        ),
+        metadata={"is_split_member": True, "string_index_mode": "split_lightweight"},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.status is Badge.INFO
+    assert result.metrics["analysis_status"] == "partial"
+    assert result.metrics["prefilter_skipped_entries"] == 1
+    assert result.metrics["validated_strings"] == 0
+
+
+def test_lexical_secret_finding_stays_informational() -> None:
+    index = StringIndex(
+        strings=(
+            IndexedString(
+                value="AIza" + "0123456789abcdefghijklmnopqrstuvwxy",
+                origin="classes.dex",
+                origin_type="code",
+                context="authorization setup",
+            ),
+        )
+    )
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=index,
+        metadata={},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.status is Badge.INFO
+    assert result.findings
+    assert all(
+        f.severity_gate is SeverityLevel.NOTE and f.status is Badge.INFO for f in result.findings
+    )
+    assert all(f.metrics["claim_level"] == "candidate" for f in result.findings)
+    assert all(f.metrics["usage_correlated"] is False for f in result.findings)
+
+
+def test_device_path_does_not_look_like_dev_fixture() -> None:
+    value = "AIza" + "0123456789abcdefghijklmnopqrstuvwxy"
+    index = StringIndex(
+        strings=(
+            IndexedString(
+                value=value,
+                origin="assets/device/config.json",
+                origin_type="asset",
+                context="authorization",
+            ),
+        )
+    )
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=index,
+        metadata={},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.metrics["secret_types"]["google_api_key"]["accepted_after_validation"] == 1
+
+
+def test_rejected_dev_fixture_retains_reason_count() -> None:
+    value = "AIza" + "0123456789abcdefghijklmnopqrstuvwxy"
+    index = StringIndex(
+        strings=(IndexedString(value=value, origin="assets/dev/config.json", origin_type="asset"),)
+    )
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=index,
+        metadata={},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    metrics = result.metrics["secret_types"]["google_api_key"]
+    assert metrics["accepted_after_validation"] == 0
+    assert metrics["validator_dropped"] == 1
+    assert metrics["suppressed_reason_counts"] == {"debug_origin": 1}
+
+
+def test_opaque_token_containing_test_is_not_placeholder() -> None:
+    value = "AIza" + "ABCDEFGHIJ" + "test" + "klmnopqrstuvwxyz01234"
+    assert len(value) == 39
+    index = StringIndex(
+        strings=(
+            IndexedString(
+                value=value, origin="classes.dex", origin_type="code", context="authorization"
+            ),
+        )
+    )
+    ctx = SimpleNamespace(
+        apk_path=Path("/tmp/fixture.apk"),
+        string_index=index,
+        metadata={},
+        config=AnalysisConfig(),
+    )
+    result = SecretsDetector().run(ctx)
+    assert result.metrics["secret_types"]["google_api_key"]["accepted_after_validation"] == 1
 
 
 def test_apk_open_failure_is_unavailable_not_zero_counts(monkeypatch) -> None:

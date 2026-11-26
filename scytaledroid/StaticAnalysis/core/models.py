@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .findings import DetectorResult, Finding
 from .utils import coerce_optional_str, subset
+from .version import DEFAULT_ANALYSIS_VERSION
 
 
 def _tuple_payload(value: object) -> tuple[object, ...]:
@@ -60,12 +61,8 @@ class PermissionSummary:
     dangerous: tuple[str, ...] = ()
     custom: tuple[str, ...] = ()
     protection_levels: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    custom_definitions: Mapping[str, Mapping[str, object]] = field(
-        default_factory=dict
-    )
-    catalog_snapshot: Mapping[str, Mapping[str, object]] = field(
-        default_factory=dict
-    )
+    custom_definitions: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
+    catalog_snapshot: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     occurrence_evidence: tuple[Mapping[str, object], ...] = ()
     occurrence_evidence_product: Mapping[str, object] = field(default_factory=dict)
 
@@ -75,16 +72,13 @@ class PermissionSummary:
             "dangerous": tuple(self.dangerous),
             "custom": tuple(self.custom),
             "protection_levels": {
-                str(name): tuple(levels)
-                for name, levels in self.protection_levels.items()
+                str(name): tuple(levels) for name, levels in self.protection_levels.items()
             },
             "custom_definitions": {
-                str(name): dict(definition)
-                for name, definition in self.custom_definitions.items()
+                str(name): dict(definition) for name, definition in self.custom_definitions.items()
             },
             "catalog_snapshot": {
-                str(name): dict(metadata)
-                for name, metadata in self.catalog_snapshot.items()
+                str(name): dict(metadata) for name, metadata in self.catalog_snapshot.items()
             },
             "occurrence_evidence": [dict(record) for record in self.occurrence_evidence],
             "occurrence_evidence_product": dict(self.occurrence_evidence_product),
@@ -125,7 +119,7 @@ class StaticAnalysisReport:
     signatures: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
     scan_profile: str | None = None
-    analysis_version: str = "2.0.0-alpha"
+    analysis_version: str = DEFAULT_ANALYSIS_VERSION
     findings: tuple[Finding, ...] = ()
     detector_metrics: Mapping[str, object] = field(default_factory=dict)
     detector_results: tuple[DetectorResult, ...] = field(
@@ -134,9 +128,7 @@ class StaticAnalysisReport:
     analysis_matrices: Mapping[str, object] = field(default_factory=dict)
     analysis_indicators: Mapping[str, float] = field(default_factory=dict)
     workload_profile: Mapping[str, object] = field(default_factory=dict)
-    generated_at: str = field(
-        default_factory=lambda: datetime.now(UTC).isoformat()
-    )
+    generated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def to_dict(self) -> dict[str, object]:
         """Serialise the report to primitives for JSON storage."""
@@ -160,9 +152,7 @@ class StaticAnalysisReport:
             "analysis_version": self.analysis_version,
             "findings": [finding.to_dict() for finding in self.findings],
             "detector_metrics": dict(self.detector_metrics),
-            "detector_results": [
-                result.to_dict() for result in self.detector_results
-            ],
+            "detector_results": [result.to_dict() for result in self.detector_results],
             "analysis_matrices": dict(self.analysis_matrices),
             "analysis_indicators": dict(self.analysis_indicators),
             "workload_profile": dict(self.workload_profile),
@@ -177,16 +167,12 @@ class StaticAnalysisReport:
         manifest = ManifestSummary(**subset(payload.get("manifest", {}), ManifestSummary))
         flags = ManifestFlags(**subset(payload.get("manifest_flags", {}), ManifestFlags))
         permissions_raw = payload.get("permissions")
-        permissions_payload = (
-            permissions_raw if isinstance(permissions_raw, Mapping) else {}
-        )
+        permissions_payload = permissions_raw if isinstance(permissions_raw, Mapping) else {}
         protection_levels_payload = permissions_payload.get("protection_levels")
         custom_defs_payload = permissions_payload.get("custom_definitions")
         catalog_snapshot_payload = permissions_payload.get("catalog_snapshot")
         occurrence_evidence_payload = permissions_payload.get("occurrence_evidence")
-        occurrence_product_payload = permissions_payload.get(
-            "occurrence_evidence_product"
-        )
+        occurrence_product_payload = permissions_payload.get("occurrence_evidence_product")
         permissions = PermissionSummary(
             **{
                 "declared": _tuple_payload(permissions_payload.get("declared")),
@@ -228,9 +214,7 @@ class StaticAnalysisReport:
             }
         )
         components_raw = payload.get("components")
-        components_payload = (
-            components_raw if isinstance(components_raw, Mapping) else {}
-        )
+        components_payload = components_raw if isinstance(components_raw, Mapping) else {}
         components = ComponentSummary(
             **{
                 "activities": _tuple_payload(components_payload.get("activities")),
@@ -240,9 +224,7 @@ class StaticAnalysisReport:
             }
         )
         exported_raw = payload.get("exported_components")
-        exported_payload = (
-            exported_raw if isinstance(exported_raw, Mapping) else {}
-        )
+        exported_payload = exported_raw if isinstance(exported_raw, Mapping) else {}
         exported = ComponentSummary(
             **{
                 "activities": _tuple_payload(exported_payload.get("activities")),
@@ -261,9 +243,7 @@ class StaticAnalysisReport:
             findings_payload, (str, bytes)
         ):
             findings = tuple(
-                Finding.from_dict(entry)
-                for entry in findings_payload
-                if isinstance(entry, Mapping)
+                Finding.from_dict(entry) for entry in findings_payload if isinstance(entry, Mapping)
             )
         else:
             findings = tuple()
@@ -290,9 +270,7 @@ class StaticAnalysisReport:
 
         matrices_payload = payload.get("analysis_matrices")
         if isinstance(matrices_payload, Mapping):
-            analysis_matrices = {
-                str(name): value for name, value in matrices_payload.items()
-            }
+            analysis_matrices = {str(name): value for name, value in matrices_payload.items()}
         else:
             analysis_matrices = {}
 
@@ -339,9 +317,7 @@ class StaticAnalysisReport:
             analysis_matrices=analysis_matrices,
             analysis_indicators=analysis_indicators,
             workload_profile=workload_profile,
-            generated_at=str(
-                payload.get("generated_at") or datetime.now(UTC).isoformat()
-            ),
+            generated_at=str(payload.get("generated_at") or datetime.now(UTC).isoformat()),
         )
 
 

@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import Element
 
+from .version import DEFAULT_ANALYSIS_VERSION
+
 if TYPE_CHECKING:  # pragma: no cover - type checking imports only
     from scytaledroid.StaticAnalysis._androguard import APK
 
@@ -39,7 +41,7 @@ class AnalysisConfig:
     profile: str = "quick"
     verbosity: str = "summary"
     persistence_mode: str = "json_only"
-    analysis_version: str = "2.0.0-alpha"
+    analysis_version: str = DEFAULT_ANALYSIS_VERSION
     enabled_detectors: Sequence[str | None] = None
     enable_string_index: bool = True
     #: When false, string indexing skips ``res`` table strings (dex/assets only; faster on large APKs).

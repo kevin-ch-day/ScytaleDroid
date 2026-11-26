@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+from collections import Counter
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from time import perf_counter
@@ -73,12 +75,7 @@ def _collect_result_evidence(
 
 
 def _collect_filter_reasons(group: MatchGroup) -> Sequence[str]:
-    reasons = {
-        reason
-        for match in group.filtered
-        for reason in match.reasons
-        if reason
-    }
+    reasons = {reason for match in group.filtered for reason in match.reasons if reason}
     return tuple(sorted(reasons))
 
 
@@ -101,14 +98,14 @@ def _looks_like_jwt(fragment: str) -> bool:
 
 def _looks_like_real_aws_key(fragment: str) -> bool:
     upper = fragment.upper()
-    if upper.endswith("EXAMPLE") or "TEST" in upper:
+    if upper.endswith("EXAMPLE"):
         return False
     return upper.startswith("AKIA") or upper.startswith("ASIA")
 
 
 def _looks_like_secret_value(fragment: str) -> bool:
     upper = fragment.upper()
-    if "EXAMPLE" in upper or "TEST" in upper or "DEMO" in upper:
+    if "EXAMPLE" in upper:
         return False
     return len(fragment.strip()) >= 32
 
@@ -148,18 +145,18 @@ _DEBUG_TOKENS = (
 def _placeholder_reasons(match: MatchRecord) -> tuple[str, ...]:
     reasons: set[str] = set()
     fragment = match.fragment.lower()
-    if any(token in fragment for token in _PLACEHOLDER_TOKENS):
+    if set(re.findall(r"[a-z0-9]+", fragment)).intersection(_PLACEHOLDER_TOKENS):
         reasons.add("placeholder")
 
     entry = match.string_entry
     origin = (entry.origin or "").lower()
     context = (entry.context or "").lower()
 
-    if any(token in origin for token in _DEBUG_TOKENS):
+    if set(re.findall(r"[a-z0-9]+", origin)).intersection(_DEBUG_TOKENS):
         reasons.add("debug_origin")
-    if any(token in context for token in _DEBUG_TOKENS):
+    if set(re.findall(r"[a-z0-9]+", context)).intersection(_DEBUG_TOKENS):
         reasons.add("debug_context")
-    if any(token in origin for token in ("test", "sample")):
+    if set(re.findall(r"[a-z0-9]+", origin)).intersection(("test", "sample")):
         reasons.add("test_namespace")
     return tuple(sorted(reasons))
 
@@ -182,7 +179,7 @@ def _evaluate_match(match: MatchRecord) -> tuple[bool, tuple[str, ...], tuple[st
     return keep, tuple(sorted(hits)), tuple(sorted(set(reasons)))
 
 
-def _is_usage_correlated(matches: Sequence[EvaluatedMatch]) -> bool:
+def _has_static_context_hint(matches: Sequence[EvaluatedMatch]) -> bool:
     if len({m.record.string_entry.origin for m in matches}) > 1:
         return True
     for evaluated in matches:
@@ -195,7 +192,7 @@ def _is_usage_correlated(matches: Sequence[EvaluatedMatch]) -> bool:
 
 
 def _prepare_group_insights(
-    groups: Mapping[str, MatchGroup]
+    groups: Mapping[str, MatchGroup],
 ) -> MutableMapping[str, Mapping[str, object]]:
     prepared: MutableMapping[str, Mapping[str, object]] = {}
     for pattern_name, group in groups.items():
@@ -203,27 +200,27 @@ def _prepare_group_insights(
             continue
         validated: list[EvaluatedMatch] = []
         validator_hits: set[str] = set()
-        suppressed: list[str] = []
+        suppressed: Counter[str] = Counter()
         for candidate in group.accepted:
             keep, hits, reasons = _evaluate_match(candidate.record)
             if keep:
                 validated.append(candidate)
                 validator_hits.update(hits)
             else:
-                suppressed.extend(reasons)
-        if not validated:
-            continue
+                suppressed.update(reasons)
         info: dict[str, object] = {
             "group": group,
             "matches": tuple(validated),
             "validator_dropped": group.accepted_count - len(validated),
-            "usage_correlated": _is_usage_correlated(validated),
+            "context_hint": _has_static_context_hint(validated),
+            "usage_correlated": False,
             "validator_hits": tuple(sorted(validator_hits)),
-            "suppressed_reasons": tuple(sorted(set(suppressed))),
+            "suppressed_reasons": tuple(sorted(suppressed)),
+            "suppressed_reason_counts": dict(suppressed),
         }
         hits_present = bool(validator_hits)
-        correlated = bool(info["usage_correlated"])
-        confidence = "high" if hits_present and correlated else "medium" if hits_present or correlated else "low"
+        context_hint = bool(info["context_hint"])
+        confidence = "medium" if hits_present or context_hint else "low"
         info["confidence"] = confidence
         prepared[pattern_name] = info
     return prepared
@@ -247,21 +244,14 @@ def _build_findings(
         count = len(matches)
 
         summary = (
-            f"Detected {count} potential secret{'' if count == 1 else 's'} matching "
-            f"{pattern.description.lower()}."
+            f"Found {count} credential-shaped string candidate{'' if count == 1 else 's'} "
+            f"matching {pattern.description.lower()}; validity and use are unverified."
         )
 
-        supporting_hashes = [
-            match.record.string_entry.sha256 for match in matches[:10]
-        ]
+        supporting_hashes = [match.record.string_entry.sha256 for match in matches[:10]]
         pointer = _string_pointer(sample_record, apk_path=apk_path)
 
-        origin_types = sorted(
-            {
-                match.record.string_entry.origin_type
-                for match in matches
-            }
-        )
+        origin_types = sorted({match.record.string_entry.origin_type for match in matches})
 
         filter_reasons = _collect_filter_reasons(group)
 
@@ -282,6 +272,9 @@ def _build_findings(
         if info.get("validator_dropped"):
             metrics_payload["validator_dropped"] = info["validator_dropped"]
         metrics_payload["usage_correlated"] = bool(info.get("usage_correlated"))
+        metrics_payload["context_hint"] = bool(info.get("context_hint"))
+        metrics_payload["claim_level"] = "candidate"
+        metrics_payload["credential_validity"] = "unverified"
         metrics_payload["confidence"] = confidence
         if validator_hits:
             metrics_payload["validator_hits"] = validator_hits
@@ -296,18 +289,18 @@ def _build_findings(
         if pattern.tags:
             metrics_payload["tags"] = pattern.tags
 
-        status = Badge.WARN if confidence == "high" else Badge.INFO
+        status = Badge.INFO
 
         findings.append(
             Finding(
                 finding_id=f"secret_{pattern_name}",
                 title=pattern.description,
-                severity_gate=SeverityLevel.P1,
+                severity_gate=SeverityLevel.NOTE,
                 category_masvs=MasvsCategory.PRIVACY,
                 status=status,
                 because=summary,
                 evidence=(pointer,),
-                remediate="Rotate the credential and remove hardcoded secrets from the artifact.",
+                remediate="Review ownership and use; rotate only if an exposed credential is confirmed.",
                 metrics=metrics_payload,
                 tags=("secret", pattern_name),
             )
@@ -323,9 +316,7 @@ def _build_metrics(
     secret_types: dict[str, dict[str, object]] = {}
     validated_total = 0
 
-    pattern_names = sorted(
-        set(batch.pattern_scan_stats.keys()) | set(batch.groups.keys())
-    )
+    pattern_names = sorted(set(batch.pattern_scan_stats.keys()) | set(batch.groups.keys()))
 
     for pattern_name in pattern_names:
         group = batch.groups.get(pattern_name)
@@ -335,12 +326,7 @@ def _build_metrics(
             filtered_count = group.filtered_count
             accepted_count = group.accepted_count
             filter_reasons = sorted(
-                {
-                    reason
-                    for match in group.filtered
-                    for reason in match.reasons
-                    if reason
-                }
+                {reason for match in group.filtered for reason in match.reasons if reason}
             )
         else:
             pattern = getattr(batch.pattern_scan_stats.get(pattern_name), "pattern", None)
@@ -371,11 +357,14 @@ def _build_metrics(
             entry_metrics["tags"] = pattern.tags
         if info is not None:
             entry_metrics["usage_correlated"] = bool(info.get("usage_correlated"))
+            entry_metrics["context_hint"] = bool(info.get("context_hint"))
             entry_metrics["confidence"] = info.get("confidence", "low")
             if info.get("validator_hits"):
                 entry_metrics["validator_hits"] = info["validator_hits"]
             if info.get("suppressed_reasons"):
                 entry_metrics["suppressed_reasons"] = info["suppressed_reasons"]
+            if info.get("suppressed_reason_counts"):
+                entry_metrics["suppressed_reason_counts"] = info["suppressed_reason_counts"]
         if filter_reasons:
             entry_metrics["filtered_reasons"] = filter_reasons
 
@@ -421,12 +410,7 @@ def _filter_index_for_split_secrets(
         }
 
     filtered_index = index.__class__(strings=tuple(retained))
-    retained_origin_types = sorted(
-        {
-            canonical_origin_type(entry.origin_type)
-            for entry in retained
-        }
-    )
+    retained_origin_types = sorted({canonical_origin_type(entry.origin_type) for entry in retained})
     return filtered_index, {
         "split_prefilter_active": True,
         "prefilter_scanned_entries": len(index.strings),
@@ -448,20 +432,46 @@ class SecretsDetector(BaseDetector):
     def run(self, context: DetectorContext) -> DetectorResult:
         started = perf_counter()
         index = context.string_index
-        if index is None or index.is_empty():
+        if index is None:
+            metadata = context.metadata or {}
+            disabled = not bool(context.config.enable_string_index)
+            reason = (
+                "string_index_disabled"
+                if disabled
+                else "string_index_failed"
+                if metadata.get("string_index_error")
+                else "string_index_unavailable"
+            )
+            return make_detector_result(
+                detector_id=self.detector_id,
+                section_key=self.section_key,
+                status=Badge.SKIPPED if disabled else Badge.ERROR,
+                started_at=started,
+                findings=tuple(),
+                metrics={
+                    "analysis_status": "skipped" if disabled else "unavailable",
+                    "reason_code": reason,
+                },
+                evidence=tuple(),
+            )
+        if index.is_empty():
+            lightweight = (
+                str((context.metadata or {}).get("string_index_mode") or "") == "split_lightweight"
+            )
             metrics = {
                 "matched_strings": 0,
                 "real_strings": 0,
                 "filtered_strings": 0,
-                "status": "ok",
+                "analysis_status": "partial" if lightweight else "complete",
+                "index_scope": "split_lightweight" if lightweight else "full",
             }
             return make_detector_result(
                 detector_id=self.detector_id,
                 section_key=self.section_key,
-                status=Badge.OK,
+                status=Badge.INFO if lightweight else Badge.OK,
                 started_at=started,
                 findings=tuple(),
-                metrics={key: value for key, value in metrics.items() if key != "status"},
+                metrics=metrics,
                 evidence=tuple(),
             )
 
@@ -471,6 +481,12 @@ class SecretsDetector(BaseDetector):
         )
         index = filtered_index
         if index is None or index.is_empty():
+            prefilter_metrics = dict(prefilter_metrics)
+            prefilter_metrics["analysis_status"] = (
+                "partial" if prefilter_metrics.get("prefilter_skipped_entries") else "complete"
+            )
+            prefilter_metrics["matched_strings"] = 0
+            prefilter_metrics["validated_strings"] = 0
             return make_detector_result(
                 detector_id=self.detector_id,
                 section_key=self.section_key,
@@ -493,8 +509,12 @@ class SecretsDetector(BaseDetector):
                 allowed_types = ("code",)
             elif scope == "resources-only":
                 allowed_types = ("resource", "raw", "asset")
-            hits_limit = sampler_config.hits_per_bucket if sampler_config.hits_per_bucket > 0 else None
-            min_entropy = sampler_config.entropy_threshold if sampler_config.entropy_threshold > 0 else None
+            hits_limit = (
+                sampler_config.hits_per_bucket if sampler_config.hits_per_bucket > 0 else None
+            )
+            min_entropy = (
+                sampler_config.entropy_threshold if sampler_config.entropy_threshold > 0 else None
+            )
             evidence_limit = min(max(1, sampler_config.hits_per_bucket), 10)
 
         matcher = StringMatcher(index, filters=DEFAULT_SECRET_FILTERS)
@@ -506,6 +526,14 @@ class SecretsDetector(BaseDetector):
         prepared = _prepare_group_insights(batch.groups)
         metrics = _build_metrics(batch, prepared)
         metrics.update(prefilter_metrics)
+        lightweight = (
+            str((context.metadata or {}).get("string_index_mode") or "") == "split_lightweight"
+        )
+        metrics["analysis_status"] = (
+            "partial"
+            if lightweight or prefilter_metrics.get("prefilter_skipped_entries")
+            else "complete"
+        )
         findings = _build_findings(prepared, apk_path=context.apk_path)
         evidence = _collect_result_evidence(
             prepared,
@@ -514,7 +542,7 @@ class SecretsDetector(BaseDetector):
         )
 
         if findings:
-            metrics_status = "warn"
+            metrics_status = "candidate"
         elif batch.filtered_total or (
             metrics.get("validated_strings", 0) == 0 and batch.accepted_total
         ):
@@ -526,10 +554,12 @@ class SecretsDetector(BaseDetector):
 
         status_key = metrics_status
         badge = {
-            "warn": Badge.WARN,
+            "candidate": Badge.INFO,
             "ok": Badge.OK,
             "filtered": Badge.INFO,
         }.get(status_key, Badge.INFO)
+        if metrics["analysis_status"] == "partial":
+            badge = Badge.INFO
 
         metrics_payload = dict(metrics)
         metrics_payload.pop("status", None)

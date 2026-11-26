@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
@@ -125,7 +126,9 @@ class StringMatcher:
         self._strings = tuple(getattr(index, "strings", ()) or ())
         self._patterns = tuple(patterns or DEFAULT_PATTERNS)
         self._filters = tuple(filters or ())
-        self._strings_by_origin: Mapping[str, tuple[IndexedString, ...]] = self._build_origin_buckets()
+        self._strings_by_origin: Mapping[str, tuple[IndexedString, ...]] = (
+            self._build_origin_buckets()
+        )
 
     def match(
         self,
@@ -165,7 +168,7 @@ class StringMatcher:
     def _evaluate_matches(
         self,
     ) -> tuple[tuple[EvaluatedMatch, ...], Mapping[str, int], Mapping[str, int]]:
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[tuple[object, ...]] = set()
         evaluated: list[EvaluatedMatch] = []
         candidate_counts: MutableMapping[str, int] = defaultdict(int)
         raw_match_counts: MutableMapping[str, int] = defaultdict(int)
@@ -174,7 +177,20 @@ class StringMatcher:
             candidate_counts=candidate_counts,
             raw_match_counts=raw_match_counts,
         ):
-            key = (record.pattern.name, record.string_entry.sha256, record.fragment)
+            entry = record.string_entry
+            # Equal values in separate files, splits or byte positions are
+            # separate observations. A value hash alone loses that evidence.
+            key = (
+                record.pattern.name,
+                entry.apk_sha256,
+                entry.split_id,
+                entry.origin,
+                entry.origin_type,
+                entry.source_sha256,
+                entry.byte_offset,
+                entry.sha256,
+                record.fragment,
+            )
             if key in seen:
                 continue
             seen.add(key)
@@ -196,9 +212,7 @@ class StringMatcher:
             if rejected:
                 continue
 
-            evaluated.append(
-                EvaluatedMatch(record=record, status=status, reasons=tuple(reasons))
-            )
+            evaluated.append(EvaluatedMatch(record=record, status=status, reasons=tuple(reasons)))
 
         return tuple(evaluated), dict(candidate_counts), dict(raw_match_counts)
 
@@ -253,9 +267,7 @@ class StringMatcher:
 
             if pattern.context_keywords:
                 haystack = " ".join(
-                    part
-                    for part in (entry.origin, value, str(entry.context or ""))
-                    if part
+                    part for part in (entry.origin, value, str(entry.context or "")) if part
                 ).lower()
                 if not any(keyword in haystack for keyword in pattern.context_keywords):
                     continue
@@ -390,7 +402,10 @@ def _test_like_filter(record: MatchRecord) -> FilterResult:
     entry = record.string_entry
     lowered = fragment.lower()
 
-    if any(token in lowered for token in _TEST_HINTS):
+    # Opaque credential alphabets can contain words such as "test" by chance.
+    # Require a delimited placeholder token instead of a substring.
+    terms = set(re.findall(r"[a-z0-9]+", lowered))
+    if terms.intersection(_TEST_HINTS):
         return "filter", ("test_hint",)
     if fragment.startswith("sk_test_"):
         return "filter", ("stripe_test_key",)

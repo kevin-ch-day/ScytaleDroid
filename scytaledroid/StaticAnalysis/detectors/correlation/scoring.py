@@ -93,10 +93,7 @@ def risk_score(
             https_count = int(counts.get("https", 0))
 
     network_score = int(
-        round(
-            saturating_response(http_count, 15, 60)
-            + saturating_response(https_count, 3, 24)
-        )
+        round(saturating_response(http_count, 15, 60) + saturating_response(https_count, 3, 24))
     )
     target_sdk_raw = getattr(getattr(context, "manifest_summary", None), "target_sdk", None)
     try:
@@ -111,10 +108,14 @@ def risk_score(
         and not nsc_source
     ):
         network_score += 20
-    network_score += int(round(saturating_response(len(current_snapshot.cleartext_domains), 10, 40)))
+    network_score += int(
+        round(saturating_response(len(current_snapshot.cleartext_domains), 10, 40))
+    )
     if network_diff.cleartext_flip and network_diff.cleartext_flip[1] is True:
         network_score += 30
-    network_score += int(round(saturating_response(len(network_diff.cleartext_domains_added), 12, 36)))
+    network_score += int(
+        round(saturating_response(len(network_diff.cleartext_domains_added), 12, 36))
+    )
     network_score += int(round(saturating_response(len(network_diff.pinning_removed), 15, 45)))
     if network_diff.user_certs_flip and network_diff.user_certs_flip[1] is True:
         network_score += 8
@@ -129,15 +130,19 @@ def risk_score(
         network_score += int(round(saturating_response(extra_http, 9, 36)))
 
     secret_metrics = metrics_map.get("secrets_credentials", {})
-    secret_count = 0
+    secret_candidate_count = 0
     if isinstance(secret_metrics.get("secret_types"), Mapping):
         for data in secret_metrics["secret_types"].values():  # type: ignore[index]
             if isinstance(data, Mapping):
-                secret_count += int(data.get("found", 0))
-    secret_score = int(round(saturating_response(secret_count, 18, 72)))
+                secret_candidate_count += int(data.get("accepted_after_validation", 0))
+    # Local shape/context validation is a triage signal, not a validated
+    # credential or observed use. Keep it visible without raising risk grade.
+    secret_score = 0
 
     storage_metrics = metrics_map.get("storage_backup", {})
-    storage_score = int(round(saturating_response(int(storage_metrics.get("sensitive_keys", 0)), 4, 24)))
+    storage_score = int(
+        round(saturating_response(int(storage_metrics.get("sensitive_keys", 0)), 4, 24))
+    )
 
     crypto_metrics = metrics_map.get("crypto_hygiene", {})
     crypto_score = (
@@ -203,7 +208,7 @@ def risk_score(
         "score": total_score,
         "grade": grade,
         "surface_kind": "correlation_priority",
-        "method_version": "correlation_priority_v2",
+        "method_version": "correlation_priority_v3",
         "finding_kind": "synthetic_prioritization",
         "is_canonical_app_risk": False,
         "factors": scores,
@@ -212,6 +217,7 @@ def risk_score(
         "http_endpoints": http_count,
         "https_endpoints": https_count,
         "open_components": open_components,
+        "credential_shaped_candidates": secret_candidate_count,
     }
 
     group_id = split_metrics.get("group_id")
