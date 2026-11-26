@@ -29,12 +29,15 @@ from ..modules.string_analysis.matcher import (
     StringMatcher,
 )
 from ..modules.string_analysis.origins import canonical_origin_type
+from ..modules.string_analysis.portable_rules import load_pack, rule_pack_sha256
 from ..modules.string_analysis.split_policy import (
     is_split_member_context,
     should_skip_split_regex_work,
     should_skip_split_secret_entry,
 )
 from .base import BaseDetector, register_detector
+
+_PORTABLE_PATTERN_IDS = frozenset(load_pack()[1])
 
 
 def _string_pointer(
@@ -258,7 +261,7 @@ def _build_findings(
         validator_hits = info.get("validator_hits", ())
         suppressed_reasons = info.get("suppressed_reasons", ())
         confidence = info.get("confidence", "low")
-        if confidence == "low":
+        if confidence == "low" and pattern_name not in _PORTABLE_PATTERN_IDS:
             continue
 
         metrics_payload: dict[str, object] = {
@@ -276,6 +279,8 @@ def _build_findings(
         metrics_payload["claim_level"] = "candidate"
         metrics_payload["credential_validity"] = "unverified"
         metrics_payload["confidence"] = confidence
+        if pattern_name in _PORTABLE_PATTERN_IDS:
+            metrics_payload["portable_pattern_pack_sha256"] = rule_pack_sha256()
         if validator_hits:
             metrics_payload["validator_hits"] = validator_hits
         if suppressed_reasons:

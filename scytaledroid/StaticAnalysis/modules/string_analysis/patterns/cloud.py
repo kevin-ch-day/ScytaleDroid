@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..portable_rules import pattern_for
 from .base import DEFAULT_ORIGINS, StringPattern
 
 PATTERNS: tuple[StringPattern, ...] = (
@@ -11,7 +12,7 @@ PATTERNS: tuple[StringPattern, ...] = (
     StringPattern(
         name="google_api_key",
         description="Potential Google API key",
-        pattern=re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
+        pattern=pattern_for("google_api_key"),
         category="cloud",
         provider="Google",
         tags=("api_key", "google"),
@@ -72,7 +73,7 @@ PATTERNS: tuple[StringPattern, ...] = (
     StringPattern(
         name="aws_access_key",
         description="Potential AWS access key",
-        pattern=re.compile(r"AKIA[0-9A-Z]{16}"),
+        pattern=pattern_for("aws_access_key"),
         category="cloud",
         provider="AWS",
         tags=("api_key", "aws"),
@@ -82,7 +83,9 @@ PATTERNS: tuple[StringPattern, ...] = (
     StringPattern(
         name="aws_secret_access_key",
         description="Potential AWS secret access key",
-        pattern=re.compile(r"(?i)(?:aws|aws_secret_access_key)[^A-Za-z0-9]{0,6}([A-Za-z0-9/+=]{40})"),
+        pattern=re.compile(
+            r"(?i)(?:aws|aws_secret_access_key)[^A-Za-z0-9]{0,6}([A-Za-z0-9/+=]{40})"
+        ),
         category="cloud",
         provider="AWS",
         tags=("secret", "aws"),
@@ -93,7 +96,7 @@ PATTERNS: tuple[StringPattern, ...] = (
     StringPattern(
         name="aws_session_token",
         description="Potential AWS session token",
-        pattern=re.compile(r"ASIA[0-9A-Z]{16}"),
+        pattern=pattern_for("aws_session_token"),
         category="cloud",
         provider="AWS",
         tags=("session", "aws"),

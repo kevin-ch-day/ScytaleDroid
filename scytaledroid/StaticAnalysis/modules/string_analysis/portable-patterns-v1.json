@@ -1,0 +1,36 @@
+{
+  "contract": "portable-string-patterns-v1",
+  "regex_dialect": "python-re-ascii",
+  "claim_level": "lexical_candidate",
+  "max_matches_per_value": 16,
+  "rules": [
+    {
+      "id": "google_api_key",
+      "regex": "(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])",
+      "meaning": "Google API-key-shaped text; validity and use unverified"
+    },
+    {
+      "id": "aws_access_key",
+      "regex": "(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])",
+      "meaning": "AWS access-key-ID-shaped text; validity and use unverified"
+    },
+    {
+      "id": "aws_session_token",
+      "regex": "(?<![A-Za-z0-9])ASIA[0-9A-Z]{16}(?![A-Za-z0-9])",
+      "meaning": "AWS temporary access-key-ID-shaped text; validity and use unverified"
+    }
+  ],
+  "controls": [
+    {"id": "google_exact", "prefix": "AIza", "body_character": "0", "body_repeat": 35, "suffix": "", "expected_rule_ids": ["google_api_key"]},
+    {"id": "google_embedded", "prefix": "xAIza", "body_character": "0", "body_repeat": 35, "suffix": "", "expected_rule_ids": []},
+    {"id": "google_overlong", "prefix": "AIza", "body_character": "0", "body_repeat": 35, "suffix": "x", "expected_rule_ids": []},
+    {"id": "aws_exact", "prefix": "AKIA", "body_character": "A", "body_repeat": 16, "suffix": "", "expected_rule_ids": ["aws_access_key"]},
+    {"id": "aws_embedded", "prefix": "XAKIA", "body_character": "A", "body_repeat": 16, "suffix": "", "expected_rule_ids": []},
+    {"id": "aws_lowercase_embedded", "prefix": "xAKIA", "body_character": "A", "body_repeat": 16, "suffix": "", "expected_rule_ids": []},
+    {"id": "aws_overlong", "prefix": "AKIA", "body_character": "A", "body_repeat": 16, "suffix": "A", "expected_rule_ids": []},
+    {"id": "aws_lowercase_suffix", "prefix": "AKIA", "body_character": "A", "body_repeat": 16, "suffix": "x", "expected_rule_ids": []},
+    {"id": "session_exact", "prefix": "ASIA", "body_character": "A", "body_repeat": 16, "suffix": "", "expected_rule_ids": ["aws_session_token"]},
+    {"id": "aws_lowercase", "prefix": "akia", "body_character": "a", "body_repeat": 16, "suffix": "", "expected_rule_ids": []},
+    {"id": "ordinary_text", "prefix": "nothing to see", "body_character": " ", "body_repeat": 0, "suffix": "", "expected_rule_ids": []}
+  ]
+}

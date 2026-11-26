@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from .portable_rules import pattern_for
+
 HTTP_URL_PATTERN = re.compile(r"https?://[^\s'\"<>]{1,2048}", re.IGNORECASE)
 ENDPOINT_PATTERN = re.compile(r"(?P<url>(?:https?|wss?)://[^\s'\"<>]{1,2048})", re.IGNORECASE)
 CONTENT_URI_PATTERN = re.compile(r"content://[^\s'\"<>]+", re.IGNORECASE)
@@ -19,16 +21,21 @@ JWT_PATTERN = re.compile(
 JWT_FULLMATCH_PATTERN = re.compile(
     r"^[A-Za-z0-9_-]{10,400}\.[A-Za-z0-9_-]{10,400}\.[A-Za-z0-9_-]{10,400}$"
 )
-AWS_ACCESS_KEY_PATTERN = re.compile(r"A(?:KI|SI)A[0-9A-Z]{16}")
+AWS_ACCESS_KEY_PATTERN = re.compile(
+    f"(?:{pattern_for('aws_access_key').pattern}|{pattern_for('aws_session_token').pattern})",
+    re.ASCII,
+)
 AWS_SECRET_KEY_PATTERN = re.compile(r"(?<![A-Z0-9])[A-Za-z0-9/+=]{40,64}(?![A-Za-z0-9/+=])")
-GOOGLE_API_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z\-_]{35}")
+GOOGLE_API_KEY_PATTERN = pattern_for("google_api_key")
 STRIPE_KEY_PATTERN = re.compile(r"s[kpr]_(?:live|test)_[0-9a-zA-Z]{16,}")
 SLACK_TOKEN_PATTERN = re.compile(r"xox(?:p|b|o|a|s|r)-[0-9A-Za-z-]{10,}")
 GITHUB_TOKEN_PATTERN = re.compile(r"gh[opsuhr]_[0-9A-Za-z]{36}")
 TWILIO_TOKEN_PATTERN = re.compile(r"(?:AC|SK)[0-9a-fA-F]{32}")
 SCHEME_PREFIXES = frozenset({"http://", "https://", "ws://", "wss://"})
 BASE64_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
-BASE64_URLSAFE_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=")
+BASE64_URLSAFE_ALPHABET = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_="
+)
 BASE64_CANDIDATE_PATTERN = re.compile(r"[A-Za-z0-9+/=]{32,256}")
 GRAPHQL_HINT = re.compile(r"(?:/graphql|\"query\"\s*:\s*\")", re.IGNORECASE)
 GRPC_HINT = re.compile(r"\":authority\"|\":path\"", re.IGNORECASE)
@@ -90,10 +97,24 @@ ANALYTICS_PATTERNS: Mapping[str, tuple[str, re.Pattern[str]]] = {
     "gtag": ("gtag", re.compile(r"G-[A-Z0-9]{6,}", re.IGNORECASE)),
     "firebase": ("firebase", re.compile(r"1:[0-9]{8,}:[a-z0-9]{10,}", re.IGNORECASE)),
     "admob": ("admob", re.compile(r"ca-app-pub-[0-9]{16}/[0-9]{10}", re.IGNORECASE)),
-    "adjust": ("adjust", re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{8}[0-9a-z]{8}(?![A-Za-z0-9])", re.IGNORECASE)),
-    "appsflyer": ("appsflyer", re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{32}af(?![A-Za-z0-9])", re.IGNORECASE)),
-    "segment": ("segment", re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32}\.[A-Za-z0-9]{32}(?![A-Za-z0-9])", re.IGNORECASE)),
-    "mixpanel": ("mixpanel", re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{24}(?![A-Za-z0-9])", re.IGNORECASE)),
+    "adjust": (
+        "adjust",
+        re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{8}[0-9a-z]{8}(?![A-Za-z0-9])", re.IGNORECASE),
+    ),
+    "appsflyer": (
+        "appsflyer",
+        re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{32}af(?![A-Za-z0-9])", re.IGNORECASE),
+    ),
+    "segment": (
+        "segment",
+        re.compile(
+            r"(?<![A-Za-z0-9])[A-Za-z0-9]{32}\.[A-Za-z0-9]{32}(?![A-Za-z0-9])", re.IGNORECASE
+        ),
+    ),
+    "mixpanel": (
+        "mixpanel",
+        re.compile(r"(?<![A-Za-z0-9])[0-9a-f]{24}(?![A-Za-z0-9])", re.IGNORECASE),
+    ),
 }
 
 API_KEY_PATTERNS: Mapping[str, re.Pattern[str]] = {
@@ -112,13 +133,17 @@ CLOUD_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "gcs_host": re.compile(r"storage.googleapis.com/(?P<bucket>[a-z0-9._-]+)/?"),
     "gcs_uri": re.compile(r"gs://(?P<bucket>[a-z0-9._-]+)/?"),
     "firebase_project": re.compile(r"(?P<project>[a-z0-9-]+)\.firebase(?:io|app)\.com"),
-    "firebase_storage": re.compile(r"firebasestorage.googleapis.com/v0/b/(?P<bucket>[a-z0-9._-]+)/?"),
+    "firebase_storage": re.compile(
+        r"firebasestorage.googleapis.com/v0/b/(?P<bucket>[a-z0-9._-]+)/?"
+    ),
 }
 S3_VIRTUAL_HOST_REGION = re.compile(
     r"(?P<bucket>[a-z0-9.-]+)\.s3[.-](?P<region>[a-z0-9-]+)\.amazonaws\.com"
 )
 S3_VIRTUAL_HOST_GLOBAL = re.compile(r"(?P<bucket>[a-z0-9.-]+)\.s3\.amazonaws\.com")
-S3_PATH_REGION = re.compile(r"s3[.-](?P<region>[a-z0-9-]+)\.amazonaws\.com/(?P<bucket>[a-z0-9._-]+)/?")
+S3_PATH_REGION = re.compile(
+    r"s3[.-](?P<region>[a-z0-9-]+)\.amazonaws\.com/(?P<bucket>[a-z0-9._-]+)/?"
+)
 S3_PATH_GLOBAL = re.compile(r"s3\.amazonaws\.com/(?P<bucket>[a-z0-9._-]+)/?")
 S3_URI_PATTERN = re.compile(r"s3://(?P<bucket>[a-z0-9._-]+)/?")
 GCS_HOST_PATTERN = re.compile(r"storage.googleapis.com/(?P<bucket>[a-z0-9._-]+)/?")
@@ -127,7 +152,9 @@ AZURE_BLOB_PATTERN = re.compile(
     r"(?P<account>[a-z0-9-]+)\.blob.core.windows.net/(?P<container>[a-z0-9-]+)/?"
 )
 FIREBASE_DB_PATTERN = re.compile(r"(?P<project>[a-z0-9-]+)\.firebaseio.com")
-FIREBASE_STORAGE_PATTERN = re.compile(r"firebasestorage.googleapis.com/v0/b/(?P<bucket>[a-z0-9._-]+)/?")
+FIREBASE_STORAGE_PATTERN = re.compile(
+    r"firebasestorage.googleapis.com/v0/b/(?P<bucket>[a-z0-9._-]+)/?"
+)
 CLOUDFRONT_HOST_PATTERN = re.compile(r"(?P<host>[a-z0-9.-]+\.cloudfront\.net)")
 KEYWORD_LOOKUP_PATTERN = re.compile(r"secret|token|hmac|aes|bearer|auth", re.IGNORECASE)
 

@@ -27,6 +27,7 @@ from ..modules import build_string_index
 from ..modules.network_security import extract_network_security_policy
 from ..modules.permissions import load_permission_catalog
 from ..modules.string_analysis.origins import is_code_origin, is_resource_origin
+from ..modules.string_analysis.portable_rules import rule_pack_sha256
 from .context import AnalysisConfig
 from .context_builders import (
     build_detector_context,
@@ -561,6 +562,7 @@ def analyze_apk(
     analysis_started = time.monotonic()
     analysis_config = config or AnalysisConfig()
     report_metadata: dict[str, object] = dict(metadata or {})
+    report_metadata["portable_pattern_pack_sha256"] = rule_pack_sha256()
 
     hash_started = time.monotonic()
     hashes, hash_meta = _resolve_hashes_for_analysis(apk_path, report_metadata)

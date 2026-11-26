@@ -6,10 +6,11 @@ sifting through scored findings.
 
 > **Note:** Exploratory summaries now lean on the normalised string index plus
 > the aggregate helpers in
-> `scytaledroid/StaticAnalysis/modules/string_analysis/`. Regex catalogs and
-> signal tags are centralised under `constants.py` / `matcher.py`, so tuning a
-> provider or keyword automatically surfaces here without touching the CLI
-> renderer.
+> `scytaledroid/StaticAnalysis/modules/string_analysis/`. Three provider token
+> shapes now use the [portable pattern pack](portable_string_patterns.md);
+> remaining regex catalogs and signal tags are still distributed across
+> `constants.py`, `patterns/` and `matcher.py`. A pack change requires a new
+> method version and paired verification before comparing reports.
 
 ```
 python -m scytaledroid.StaticAnalysis.cli.renderer --explore --profile full <apk-report.json>
