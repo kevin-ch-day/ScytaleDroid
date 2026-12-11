@@ -22,7 +22,11 @@ TESTS_DIR="${ROOT_DIR}/tests"
 STATIC_ANALYSIS_DIR="${DATA_DIR}/static_analysis"
 DYNAMIC_PLAN_DIR="${STATIC_ANALYSIS_DIR}/dynamic_plan"
 SESSIONS_DIR="${DATA_DIR}/sessions"
-DRY_RUN="${SCYTALE_CLEAN_DRY_RUN:-0}"
+DRY_RUN="${SCYTALE_CLEAN_DRY_RUN:-1}"
+if [[ "$DRY_RUN" != "0" && "$DRY_RUN" != "1" ]]; then
+  echo "SCYTALE_CLEAN_DRY_RUN must be 0 or 1" >&2
+  exit 2
+fi
 QUIET="${SCYTALE_CLEAN_QUIET:-0}"
 
 # The helper is menu driven and intentionally avoids CLI flags beyond this
@@ -261,12 +265,20 @@ prune_dynamic_plan_by_age() {
   local removed=0
   while IFS= read -r -d '' path; do
     local rel_path="${path#$ROOT_DIR/}"
-    echo "Removing ${rel_path:-${path}}"
-    rm -f -- "$path"
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "Would remove ${rel_path:-${path}}"
+    else
+      echo "Removing ${rel_path:-${path}}"
+      rm -f -- "$path"
+    fi
     removed=$((removed + 1))
   done < <(find "$DYNAMIC_PLAN_DIR" -maxdepth 1 -type f -name "*.json" -mtime +"$days" -print0)
 
-  echo "Pruned ${removed} dynamic plan file(s) older than ${days} days."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "Would prune ${removed} dynamic plan file(s) older than ${days} days."
+  else
+    echo "Pruned ${removed} dynamic plan file(s) older than ${days} days."
+  fi
 }
 
 prune_dynamic_plan_keep_latest() {
@@ -303,13 +315,21 @@ prune_dynamic_plan_keep_latest() {
     key="${key%-+([0-9])T+([0-9])Z.json}"
     if [[ "${latest_file[$key]}" != "$file" ]]; then
       local rel_path="${file#$ROOT_DIR/}"
-      echo "Removing ${rel_path:-${file}}"
-      rm -f -- "$file"
+      if [[ "$DRY_RUN" == "1" ]]; then
+        echo "Would remove ${rel_path:-${file}}"
+      else
+        echo "Removing ${rel_path:-${file}}"
+        rm -f -- "$file"
+      fi
       removed=$((removed + 1))
     fi
   done
 
-  echo "Pruned ${removed} dynamic plan file(s); kept newest per package/profile."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "Would prune ${removed} dynamic plan file(s); kept newest per package/profile."
+  else
+    echo "Pruned ${removed} dynamic plan file(s); kept newest per package/profile."
+  fi
 }
 
 session_dir_stats() {
@@ -334,19 +354,31 @@ prune_sessions_by_age() {
   local removed=0
   while IFS= read -r -d '' path; do
     local rel_path="${path#$ROOT_DIR/}"
-    echo "Removing ${rel_path:-${path}}"
-    rm -rf -- "$path"
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "Would remove ${rel_path:-${path}}"
+    else
+      echo "Removing ${rel_path:-${path}}"
+      rm -rf -- "$path"
+    fi
     removed=$((removed + 1))
   done < <(find "$SESSIONS_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"$days" -print0)
 
-  echo "Pruned ${removed} session directory(ies) older than ${days} days."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "Would prune ${removed} session directory(ies) older than ${days} days."
+  else
+    echo "Pruned ${removed} session directory(ies) older than ${days} days."
+  fi
 }
 
 purge_tests_directory() {
   if [[ -d "$TESTS_DIR" ]]; then
-    echo "Removing tests/ directory..."
-    rm -rf -- "$TESTS_DIR"
-    echo "tests/ directory removed."
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "Would remove tests/ directory."
+    else
+      echo "Removing tests/ directory..."
+      rm -rf -- "$TESTS_DIR"
+      echo "tests/ directory removed."
+    fi
   else
     echo "tests/ directory already absent."
   fi
@@ -407,7 +439,11 @@ prune_static_analysis_by_age() {
       removed=$((removed + 1))
     done < <(find "$dir" -maxdepth 1 -type f -name "*.json" -mtime +"$days" -print0)
   done
-  echo "Pruned ${removed} static analysis file(s) older than ${days} days."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "Would prune ${removed} static analysis file(s) older than ${days} days."
+  else
+    echo "Pruned ${removed} static analysis file(s) older than ${days} days."
+  fi
 }
 
 run_menu() {
