@@ -206,7 +206,8 @@ def seed_signal_catalog(
     """Insert or update default signal catalog rows.
 
     Returns a dictionary with ``inserted`` and ``updated`` counts so callers can
-    surface idempotent status messages to users.
+    surface idempotent status messages to users. A failed write propagates.
+    Retrying reads the catalog again and skips already-applied changes.
     """
 
     payloads = list(entries) if entries is not None else list(DEFAULT_SIGNALS)
@@ -233,6 +234,7 @@ def seed_signal_catalog(
         if not key:
             continue
 
+        payload["signal_key"] = key
         payload.setdefault("display_name", "")
         payload.setdefault("description", "")
         payload.setdefault("default_weight", 0.0)
@@ -241,19 +243,9 @@ def seed_signal_catalog(
 
         current = existing.get(key)
         if current is None:
-            try:
-                intel_db.insert_signal_catalog_row(payload)
-                inserted += 1
-                existing[key] = {
-                    "signal_key": key,
-                    "display_name": payload["display_name"],
-                    "description": payload["description"],
-                    "default_weight": payload["default_weight"],
-                    "default_band": payload["default_band"],
-                    "stage": payload["stage"],
-                }
-            except Exception:
-                continue
+            intel_db.insert_signal_catalog_row(payload)
+            inserted += 1
+            existing[key] = payload
             continue
 
         display_changed = (current.get("display_name") or "") != payload["display_name"]
@@ -276,19 +268,9 @@ def seed_signal_catalog(
         if not (display_changed or description_changed or weight_changed or band_changed or stage_changed):
             continue
 
-        try:
-            intel_db.update_signal_catalog_row(payload)
-            updated += 1
-            existing[key] = {
-                "signal_key": key,
-                "display_name": payload["display_name"],
-                "description": payload["description"],
-                "default_weight": desired_weight,
-                "default_band": payload["default_band"],
-                "stage": payload["stage"],
-            }
-        except Exception:
-            continue
+        intel_db.update_signal_catalog_row(payload)
+        updated += 1
+        existing[key] = payload
 
     return {"inserted": inserted, "updated": updated}
 

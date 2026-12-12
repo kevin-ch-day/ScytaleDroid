@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from scytaledroid.Database.db_core import permission_intel
 from scytaledroid.Database.tools.permission_intel_phase1_common import (
     PHASE1_TABLES,
@@ -339,3 +340,48 @@ def test_write_phase1_artifact_writes_expected_payload(tmp_path: Path) -> None:
     assert payload["phase1_tables"] == list(PHASE1_TABLES)
     assert payload["results"] == results
     assert payload["generated_at_utc"].endswith("Z")
+
+
+@pytest.mark.parametrize("failed_write", ["insert", "update"])
+def test_signal_sync_propagates_write_failure_and_retries_from_catalog(monkeypatch, failed_write):
+    from scytaledroid.Database.db_func.permissions.permission_support import seed_signal_catalog
+
+    rows = {"second": {"signal_key": "second", "display_name": "old"}} if failed_write == "update" else {}
+    entries = [{"signal_key": key, "display_name": "new"} for key in ("first", "second", "third")]
+    monkeypatch.setattr(permission_intel, "fetch_signal_catalog_rows", lambda: list(rows.values()))
+    blocked = True
+
+    def write(row):
+        key = row["signal_key"]
+        if blocked and key == "second":
+            raise PermissionError("fixture denied write")
+        rows[key] = dict(row)
+
+    monkeypatch.setattr(permission_intel, "insert_signal_catalog_row", write)
+    monkeypatch.setattr(permission_intel, "update_signal_catalog_row", write)
+    with pytest.raises(PermissionError, match="fixture denied write"):
+        seed_signal_catalog(entries)
+    assert rows["first"]["display_name"] == "new"
+    assert "third" not in rows
+    blocked = False
+    assert seed_signal_catalog(entries) == {
+        "inserted": 2 if failed_write == "insert" else 1,
+        "updated": 1 if failed_write == "update" else 0,
+    }
+    assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 0}
+
+
+def test_signal_sync_uses_same_key_for_lookup_and_write(monkeypatch):
+    from scytaledroid.Database.db_func.permissions.permission_support import seed_signal_catalog
+
+    rows = {"camera": {"signal_key": "camera", "display_name": "old"}}
+    monkeypatch.setattr(permission_intel, "fetch_signal_catalog_rows", lambda: list(rows.values()))
+
+    def update(row):
+        assert row["signal_key"] in rows
+        rows[row["signal_key"]] = dict(row)
+
+    monkeypatch.setattr(permission_intel, "update_signal_catalog_row", update)
+    entries = [{"signal_key": " camera ", "display_name": "new"}]
+    assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 1}
+    assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 0}
