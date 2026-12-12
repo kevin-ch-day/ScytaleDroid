@@ -717,7 +717,7 @@ def fetch_aosp_permission_dict_rows(
                added_in_api_level,
                deprecated_in_api_level
         FROM android_permission_dict_aosp
-        WHERE constant_value IN ({placeholders})
+        WHERE BINARY constant_value IN ({placeholders})
           AND {_AOSP_ACTIVE_LIFECYCLE_SQL}
         """
         params = items
@@ -747,7 +747,7 @@ def fetch_aosp_permission_name_rows(names: Sequence[str]) -> list[tuple[object, 
                added_in_api_level,
                deprecated_in_api_level
         FROM android_permission_dict_aosp
-        WHERE name IN ({placeholders})
+        WHERE BINARY name IN ({placeholders})
           AND {_AOSP_ACTIVE_LIFECYCLE_SQL}
         """,
         items,

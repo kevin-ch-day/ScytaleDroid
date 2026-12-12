@@ -397,3 +397,23 @@ def test_signal_sync_does_not_coerce_nonstring_keys(monkeypatch):
     monkeypatch.setattr(permission_intel, "update_signal_catalog_row", unexpected)
     entries = [{"signal_key": key, "display_name": "changed"} for key in (None, True, 12)]
     assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 0}
+
+
+@pytest.mark.parametrize(
+    ("lookup", "field"),
+    [
+        (permission_intel.fetch_aosp_permission_dict_rows, "constant_value"),
+        (permission_intel.fetch_aosp_permission_name_rows, "name"),
+    ],
+)
+def test_exact_legacy_dictionary_lookup_uses_byte_comparison(monkeypatch, lookup, field):
+    names = ("synthetic.Name", "synthetic.name", "synthetic.name ")
+
+    def read(query, params, **kwargs):
+        assert f"WHERE BINARY {field} IN (%s,%s,%s)" in query
+        assert params == names
+        assert kwargs["read_only"] is True
+        return []
+
+    monkeypatch.setattr(permission_intel, "run_sql", read)
+    assert lookup(names) == []
