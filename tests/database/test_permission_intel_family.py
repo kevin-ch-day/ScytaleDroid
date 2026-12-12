@@ -176,13 +176,13 @@ def test_current_interpretation_uses_deployed_evidence_surfaces(monkeypatch):
     assert "api_permission_declaration_conflict" in sql
     assert "GROUP BY permission_id" in sql
     assert "COUNT(c.conflict_id)" not in sql
-    assert "BINARY sp.canonical_permission" not in sql
+    assert "BINARY sp.canonical_permission = BINARY p.canonical_permission" in sql
     assert "android_permission_v1_1_" not in sql
-    assert "SELECT %s AS lookup_token_norm" in sql
+    assert "SELECT %s AS lookup_token_exact, %s AS lookup_token_norm" in sql
     assert "FROM android_permission_dict_aosp\n                 WHERE" not in sql
     assert "android_permission_dict_oem" in sql
     assert "android_permission_meta_oem_vendor" in sql
-    assert captured["params"] == ("android.permission.camera",)
+    assert captured["params"] == ("android.permission.CAMERA", "android.permission.camera")
     assert captured["kwargs"]["read_only"] is True
 
 

@@ -67,6 +67,8 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   spelling and explaining unqueryable or unmatched names. An invalid input is
   omitted from the SQL query without blocking other queryable names; only an
   exact returned identity is a match. The rows-only API returns matched rows.
+  Legacy interpretation batches bind each row to the exact requested spelling;
+  sibling case variants do not share authority, anomaly, or dictionary facts.
 
 ## Persistence audit JSON (historical runs)
 

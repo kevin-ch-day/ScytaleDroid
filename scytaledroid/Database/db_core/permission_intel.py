@@ -761,14 +761,16 @@ def fetch_current_permission_interpretation_rows(
     not depend on the undeployed v1.1 candidate views.
     """
 
-    items = tuple(v for v in values if isinstance(v, str) and v.strip())
+    items = tuple(dict.fromkeys(v for v in values if isinstance(v, str) and v.strip()))
     if not items:
         return []
-    lowered = tuple(sorted({item.lower() for item in items}))
-    requested_sql = " UNION ALL ".join("SELECT %s AS lookup_token_norm" for _item in lowered)
+    requested_sql = " UNION ALL ".join(
+        "SELECT %s AS lookup_token_exact, %s AS lookup_token_norm" for _item in items
+    )
     rows = run_sql(
         f"""
-        SELECT requested.lookup_token_norm,
+        SELECT requested.lookup_token_exact,
+               requested.lookup_token_norm,
                a.constant_value,
                a.name AS legacy_name,
                a.protection_level AS legacy_protection,
@@ -786,7 +788,9 @@ def fetch_current_permission_interpretation_rows(
                f.fact_scope, f.authority_source_type AS fact_source_type,
                f.lifecycle_status AS fact_lifecycle, f.defining_package,
                f.protection_level AS fact_protection,
+               np.token_value AS non_permission_token,
                np.token_class AS non_permission_class,
+               ta.token_value AS anomaly_token,
                ta.anomaly_class, co.concept_status,
                o.permission_string AS oem_permission_string,
                o.vendor_id AS oem_vendor_id,
@@ -794,10 +798,12 @@ def fetch_current_permission_interpretation_rows(
           FROM ({requested_sql}) requested
           LEFT JOIN android_permission_dict_aosp a
             ON a.constant_value_norm = requested.lookup_token_norm
+           AND BINARY a.constant_value = BINARY requested.lookup_token_exact
           LEFT JOIN android_permission_v1_current_permission p
-            ON LOWER(p.canonical_permission) = requested.lookup_token_norm
+            ON BINARY p.canonical_permission = BINARY requested.lookup_token_exact
           LEFT JOIN android_permission_v1_scytaledroid_permission sp
             ON sp.canonical_permission = p.canonical_permission
+           AND BINARY sp.canonical_permission = BINARY p.canonical_permission
            AND sp.catalog_release_id = p.catalog_release_id
            AND sp.catalog_digest = p.catalog_digest
           LEFT JOIN (
@@ -808,18 +814,23 @@ def fetch_current_permission_interpretation_rows(
           ) c ON c.permission_id = p.permission_id
           LEFT JOIN android_permission_authority_fact f
             ON f.permission_string_norm = requested.lookup_token_norm
+           AND BINARY f.permission_string = BINARY requested.lookup_token_exact
            AND f.is_current_best = 1
           LEFT JOIN android_permission_non_permission_fact np
             ON np.token_value_norm = requested.lookup_token_norm AND np.is_active = 1
+           AND BINARY np.token_value = BINARY requested.lookup_token_exact
           LEFT JOIN android_permission_token_anomaly_fact ta
             ON ta.token_value_norm = requested.lookup_token_norm AND ta.is_active = 1
+           AND BINARY ta.token_value = BINARY requested.lookup_token_exact
           LEFT JOIN android_permission_dict_oem o
             ON o.permission_string_norm = requested.lookup_token_norm
+           AND BINARY o.permission_string = BINARY requested.lookup_token_exact
           LEFT JOIN android_permission_meta_oem_vendor ov
             ON ov.vendor_id = o.vendor_id
           LEFT JOIN android_permission_concept co
             ON BINARY co.canonical_token = BINARY a.constant_value
-         GROUP BY requested.lookup_token_norm,
+         GROUP BY BINARY requested.lookup_token_exact, requested.lookup_token_exact,
+                  requested.lookup_token_norm,
                   a.constant_value, a.name, a.protection_level,
                   a.hard_restricted, a.soft_restricted,
                   a.not_for_third_party_apps, a.is_deprecated,
@@ -832,10 +843,10 @@ def fetch_current_permission_interpretation_rows(
                   f.fact_scope,
                   f.authority_source_type, f.lifecycle_status,
                   f.defining_package, f.protection_level,
-                  np.token_class, ta.anomaly_class, co.concept_status,
+                  np.token_value, np.token_class, ta.token_value, ta.anomaly_class, co.concept_status,
                   o.permission_string, o.vendor_id, ov.vendor_id
         """,
-        lowered,
+        tuple(value for item in items for value in (item, item.lower())),
         fetch="all",
         dictionary=True,
         query_name="permission_intel.fetch_current_permission_interpretation_rows",

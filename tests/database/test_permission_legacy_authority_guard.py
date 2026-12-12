@@ -115,6 +115,7 @@ def test_scytale_guard_rejects_legacy_membership_as_platform_authority() -> None
     provisional = interpret_permission_row(
         "android.permission.PREVENT_POWER_KEY",
         {
+            "constant_value": "android.permission.PREVENT_POWER_KEY",
             "legacy_source_type": "queue_apply_shell",
             "legacy_source_family": "aosp_sparse_queue_apply_shell",
             "concept_status": "provisional",
@@ -192,8 +193,8 @@ def test_scytale_rejects_conflicting_rows_for_one_requested_token(monkeypatch) -
         current_interpretation.permission_intel,
         "fetch_current_permission_interpretation_rows",
         lambda _values: [
-            {"lookup_token_norm": token.lower(), "fact_scope": "permission_definition"},
-            {"lookup_token_norm": token.lower(), "fact_scope": "provider_permission"},
+            {"lookup_token_exact": token, "fact_scope": "permission_definition"},
+            {"lookup_token_exact": token, "fact_scope": "provider_permission"},
         ],
     )
     with pytest.raises(RuntimeError, match="conflicting Permission Intel evidence"):
@@ -209,11 +210,11 @@ def test_scytale_does_not_collapse_padded_and_clean_lookup_keys(monkeypatch) -> 
         "fetch_current_permission_interpretation_rows",
         lambda _values: [
             {
-                "lookup_token_norm": clean.lower(),
+                "lookup_token_exact": clean,
                 "canonical_permission": clean,
                 "authority_class": "AOSP_PUBLIC",
             },
-            {"lookup_token_norm": padded.lower()},
+            {"lookup_token_exact": padded},
         ],
     )
     decisions = current_interpretation.fetch_current_interpretations([clean, padded])
@@ -351,3 +352,32 @@ def test_other_identity_fact_does_not_supply_catalog_protection():
     })
     assert result.platform_authority_accepted
     assert result.protection_result is None
+
+
+def test_case_distinct_batch_evidence_stays_bound_to_its_exact_token(monkeypatch):
+    current_interpretation.clear_interpretation_cache()
+    upper, lower = "synthetic.permission.Name", "synthetic.permission.name"
+    monkeypatch.setattr(
+        current_interpretation.permission_intel, "fetch_current_permission_interpretation_rows",
+        lambda _values: [
+            {"lookup_token_exact": upper, "canonical_permission": upper,
+             "authority_class": "AOSP_PUBLIC", "catalog_protection": "dangerous"},
+            {"lookup_token_exact": lower, "canonical_permission": lower,
+             "authority_class": "AOSP_PUBLIC", "catalog_protection": "signature"},
+        ],
+    )
+    result = current_interpretation.fetch_current_interpretations([upper, lower])
+    assert result[upper].protection_result == "dangerous"
+    assert result[lower].protection_result == "signature"
+    current_interpretation.clear_interpretation_cache()
+
+
+def test_mismatched_identifier_fact_does_not_classify_token():
+    token = "synthetic.permission.Name"
+    result = interpret_permission_row(token, {
+        "non_permission_token": token.lower(), "non_permission_class": "hardware_feature",
+        "anomaly_token": token.lower(), "anomaly_class": "malformed",
+        "constant_value": token.lower(), "legacy_source_type": "queue_apply_shell",
+    })
+    assert result.identifier_kind == "UNKNOWN"
+    assert result.evidence_state == "INSUFFICIENT"

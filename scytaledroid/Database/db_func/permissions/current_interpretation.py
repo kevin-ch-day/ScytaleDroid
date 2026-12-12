@@ -50,32 +50,25 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
     candidate = row.get("canonical_permission")
     canonical = candidate if isinstance(candidate, str) and candidate else None
     exact = bool(canonical and token == canonical)
-    case_only = bool(canonical and not exact and token.lower() == canonical.lower())
+    if not exact:
+        canonical = None
     authority = _text(row.get("authority_class")).upper()
     fact_scope = _text(row.get("fact_scope")).lower()
     fact_source = _text(row.get("fact_source_type")).lower()
-    fact_value = row.get("fact_permission_string")
-    fact_permission = fact_value if isinstance(fact_value, str) else ""
-    fact_exact = bool(fact_permission and token == fact_permission)
+    fact_exact = token == row.get("fact_permission_string")
     fact_lifecycle = _text(row.get("fact_lifecycle")).lower()
     catalog_lifecycle = _text(row.get("catalog_lifecycle")).lower()
-    legacy_lifecycle = _text(row.get("legacy_lifecycle")).lower()
+    legacy_exact = token == row.get("constant_value")
+    legacy_lifecycle = _text(row.get("legacy_lifecycle")).lower() if legacy_exact else ""
     feature = _text(row.get("feature_dependency")) or None
     conflicts = int(row.get("unresolved_conflict_count") or 0)
-    catalog_protection = _text(row.get("catalog_protection")) if exact else ""
-    fact_protection = _text(row.get("fact_protection")) if fact_exact else ""
-    protection = catalog_protection or fact_protection or None
+    fact_protection = _text(row.get("fact_protection")) or None if fact_exact else None
+    protection = (_text(row.get("catalog_protection")) or fact_protection) if exact else fact_protection
     historical = catalog_lifecycle in _HISTORICAL or (
         fact_exact
         and (fact_scope == "removed_api" or fact_lifecycle in _HISTORICAL)
     )
-    recognition = (
-        "EXACT_ACCEPTED_CANONICAL"
-        if exact
-        else "CASE_ONLY_CANONICAL_CANDIDATE"
-        if case_only
-        else "UNRESOLVED_IDENTIFIER"
-    )
+    recognition = "EXACT_ACCEPTED_CANONICAL" if exact else "UNRESOLVED_IDENTIFIER"
 
     if exact:
         platform = authority in _AOSP_AUTHORITIES
@@ -110,8 +103,10 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
             row,
         )
 
-    non_permission = _text(row.get("non_permission_class"))
-    anomaly = _text(row.get("anomaly_class"))
+    non_permission = (
+        _text(row.get("non_permission_class")) if token == row.get("non_permission_token") else ""
+    )
+    anomaly = _text(row.get("anomaly_class")) if token == row.get("anomaly_token") else ""
     anomaly_blocks = bool(
         anomaly
         and not (
@@ -123,7 +118,7 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
         return PermissionInterpretation(
             token,
             canonical,
-            recognition if case_only else "NONCANONICAL_KNOWN_IDENTIFIER",
+            "NONCANONICAL_KNOWN_IDENTIFIER",
             "UNKNOWN",
             _kind(non_permission, anomaly),
             "NOT_APPLICABLE",
@@ -172,7 +167,7 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
         return PermissionInterpretation(
             token,
             canonical,
-            recognition if case_only else "NONCANONICAL_KNOWN_IDENTIFIER",
+            "NONCANONICAL_KNOWN_IDENTIFIER",
             scope,
             kind,
             "NOT_APPLICABLE" if scope == "HISTORICAL_PLATFORM" else "UNCONDITIONAL",
@@ -183,7 +178,7 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
             row,
         )
 
-    provisional = (
+    provisional = legacy_exact and (
         _text(row.get("legacy_source_type")).lower() == "queue_apply_shell"
         or _text(row.get("legacy_source_family")).lower() == "aosp_sparse_queue_apply_shell"
         or _text(row.get("concept_status")).lower() == "provisional"
@@ -208,20 +203,17 @@ def _interpretations_for_tokens(
     tokens: tuple[str, ...],
 ) -> tuple[tuple[str, PermissionInterpretation], ...]:
     rows = permission_intel.fetch_current_permission_interpretation_rows(tokens)
-    by_norm: dict[str, dict[str, object]] = {}
+    by_token: dict[str, dict[str, object]] = {}
     for row in rows:
-        requested_key = row.get("lookup_token_norm")
-        key = (
-            str(requested_key).lower()
-            if requested_key is not None
-            else _text(row.get("constant_value") or row.get("canonical_permission")).lower()
-        )
+        key = row.get("lookup_token_exact")
+        if not isinstance(key, str) or key not in tokens:
+            raise RuntimeError("Permission Intel evidence is outside the exact request")
         materialized = dict(row)
-        if key in by_norm and by_norm[key] != materialized:
+        if key in by_token and by_token[key] != materialized:
             raise RuntimeError(f"conflicting Permission Intel evidence for requested token: {key}")
-        by_norm[key] = materialized
+        by_token[key] = materialized
     return tuple(
-        (token, interpret_permission_row(token, by_norm.get(token.lower(), {}))) for token in tokens
+        (token, interpret_permission_row(token, by_token.get(token, {}))) for token in tokens
     )
 
 
