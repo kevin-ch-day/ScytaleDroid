@@ -240,3 +240,22 @@ def test_v1_interpretation_rejects_duplicates_and_unsupported_contract(monkeypat
 def test_legacy_intake_never_manufactures_a_permission_spelling(name):
     with pytest.raises(permission_intel.PermissionIntelSubmissionError, match="permission_string"):
         permission_intel.validate_unknown_submission({"permission_string": name, "triage_status": "new"})
+
+
+def test_invalid_utf8_name_is_retained_without_aborting_valid_batch(monkeypatch) -> None:
+    invalid = "synthetic.permission." + "\ud800"
+    valid = "synthetic.permission.Valid"
+    gate = {"catalog_release_id": "fixture", "catalog_digest": "fixture", "exhaustive_scope": False}
+    monkeypatch.setattr(permission_intel, "fetch_v1_catalog_gate", lambda: gate)
+
+    def fake_sql(_query, params, **_kwargs):
+        assert params == (valid, "fixture", "fixture")
+        return [{"canonical_permission": valid}]
+
+    monkeypatch.setattr(permission_intel, "run_sql", fake_sql)
+    result = permission_intel.fetch_v1_permission_lookup([invalid, valid])
+    assert result.names[0].raw == invalid
+    assert result.names[0].reason == "invalid_utf8"
+    assert result.names[0].raw_sha256 is None
+    assert result.names[0].utf8_bytes is None
+    assert result.names[1].matched

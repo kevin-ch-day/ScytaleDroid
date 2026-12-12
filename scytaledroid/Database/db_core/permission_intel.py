@@ -580,7 +580,17 @@ def classify_v1_permission_name(value: object) -> V1PermissionNameDisposition:
             queryable=False,
             diagnostics=("not_text",),
         )
-    encoded = value.encode("utf-8", "surrogatepass")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return V1PermissionNameDisposition(
+            raw=value,
+            raw_sha256=None,
+            utf8_bytes=None,
+            code_points=len(value),
+            queryable=False,
+            diagnostics=("invalid_utf8",),
+        )
     notes: list[str] = []
     if not value:
         notes.append("empty")
