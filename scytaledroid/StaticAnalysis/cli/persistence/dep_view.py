@@ -4,8 +4,7 @@ This module owns the compatibility view used to generate DEP snapshots for
 canonical static-analysis runs.
 
 The view is recreated on demand because optional source tables can vary by
-schema version. If a stale object named v_dep_static_profile exists as a table,
-it is removed and recreated as a view.
+schema version. An existing non-view object is retained and causes refusal.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from scytaledroid.Database.db_core import db_queries as core_q
-from scytaledroid.Database.db_core.sql_ident import quote_sql_ident
 from scytaledroid.Database.db_utils import diagnostics
 from scytaledroid.Utils.LoggingUtils import logging_utils as log
 
@@ -30,57 +28,30 @@ _DEP_OPTIONAL_SOURCES: tuple[str, ...] = (
 
 def _object_type(name: str) -> str | None:
     """Return the database object type for a table/view name."""
-    try:
-        row = core_q.run_sql(
-            """
-            SELECT table_type
-            FROM information_schema.tables
-            WHERE table_schema = DATABASE()
-              AND table_name = %s
-            LIMIT 1
-            """,
-            (name,),
-            fetch="one",
-        )
-        if not row:
-            return None
-        return str(row[0] or "").strip().upper()
-    except Exception:
+    row = core_q.run_sql(
+        """
+        SELECT table_type
+        FROM information_schema.tables
+        WHERE table_schema = DATABASE()
+          AND table_name = %s
+        LIMIT 1
+        """,
+        (name,),
+        fetch="one",
+    )
+    if not row:
         return None
+    return str(row[0] or "").strip().upper()
 
 
-def _drop_stale_dep_object() -> None:
-    """Drop stale DEP object when it exists as a table instead of a view."""
+def _require_dep_view_or_absent() -> None:
+    """Refuse to remove an unexpected object while refreshing the DEP view."""
     object_type = _object_type(_DEP_VIEW_NAME)
 
     if object_type in {None, "VIEW"}:
         return
 
-    if object_type == "BASE TABLE":
-        log.warning(
-            (
-                f"Dropping stale DEP object {_DEP_VIEW_NAME}: "
-                "existing object is BASE TABLE, expected VIEW"
-            ),
-            category="static_analysis",
-        )
-        quoted = quote_sql_ident(_DEP_VIEW_NAME)
-        if quoted is None:
-            raise RuntimeError(f"refusing unsafe DEP object name {_DEP_VIEW_NAME!r}")
-        core_q.run_sql(f"DROP TABLE IF EXISTS {quoted}")
-        return
-
-    log.warning(
-        (
-            f"DEP object {_DEP_VIEW_NAME} has unexpected type "
-            f"{object_type}; attempting cleanup"
-        ),
-        category="static_analysis",
-    )
-    quoted = quote_sql_ident(_DEP_VIEW_NAME)
-    if quoted is None:
-        raise RuntimeError(f"refusing unsafe DEP object name {_DEP_VIEW_NAME!r}")
-    core_q.run_sql(f"DROP VIEW IF EXISTS {quoted}")
+    raise RuntimeError(f"DEP object {_DEP_VIEW_NAME} has unexpected type {object_type}")
 
 
 def _metrics_join(_presence: Mapping[str, bool]) -> str:
@@ -235,7 +206,7 @@ JOIN apps a ON a.id = av.app_id
 def ensure_dep_view() -> bool:
     """Ensure the DEP static profile view exists and is queryable."""
     try:
-        _drop_stale_dep_object()
+        _require_dep_view_or_absent()
         core_q.run_sql(_build_dep_view_sql())
 
         object_type = _object_type(_DEP_VIEW_NAME)
