@@ -105,7 +105,7 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
             else "UNCONDITIONAL",
             "ACCEPTED_CANONICAL",
             feature,
-            None if conflicts or historical else protection,
+            None if conflicts or historical or feature else protection,
             platform,
             row,
         )

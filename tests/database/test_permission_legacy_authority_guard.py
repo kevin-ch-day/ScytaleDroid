@@ -23,6 +23,7 @@ def test_scytale_guard_preserves_identity_condition_and_conflict_safety() -> Non
     assert conditioned.identifier_recognition == "EXACT_ACCEPTED_CANONICAL"
     assert conditioned.declaration_state == "CONDITIONED"
     assert conditioned.feature_dependency == "screen.recording.flag"
+    assert conditioned.protection_result is None
 
     conflict = interpret_permission_row(
         "android.permission.GET_INTENT_SENDER_INTENT",
