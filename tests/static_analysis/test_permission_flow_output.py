@@ -386,3 +386,31 @@ def test_manifest_permission_fallback_preserves_valid_tokens_among_bad_entries()
         ("android.permission.CAMERA", "uses-permission"),
         ("android.permission.INTERNET", "uses-permission"),
     ]
+
+
+def test_empty_recorded_permissions_do_not_trigger_apk_reextract(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(permission_flow, "collect_permissions_and_sdk", lambda *_: pytest.fail("reextract"))
+    report = SimpleNamespace(
+        permissions=_DeclaredPermissions(declared=[]),
+        manifest=SimpleNamespace(min_sdk=None, target_sdk=None),
+        manifest_flags=SimpleNamespace(allow_backup=None, request_legacy_external_storage=None),
+    )
+    assert permission_flow._permission_inputs_for_artifact(report, "unused.apk") == ([], [], {})
+    report.permissions.declared = ["synthetic.permission.TEST"]
+    permissions, _definitions, sdk = permission_flow._permission_inputs_for_artifact(report, "unused.apk")
+    assert permissions == [("synthetic.permission.TEST", "uses-permission")]
+    assert sdk == {}
+
+
+def test_missing_permission_section_uses_fallback_and_keeps_report_sdk(monkeypatch):
+    from types import SimpleNamespace
+
+    fallback = ([('synthetic.permission.NAME', 'uses-permission')], [], {"min": 20, "target": 30})
+    monkeypatch.setattr(permission_flow, "collect_permissions_and_sdk", lambda _path: fallback)
+    report = SimpleNamespace(permissions=None, manifest=SimpleNamespace(min_sdk=None, target_sdk=35))
+    permissions, definitions, sdk = permission_flow._permission_inputs_for_artifact(report, "unused.apk")
+    assert permissions == fallback[0]
+    assert definitions == []
+    assert sdk == {"min": 20, "target": 35}

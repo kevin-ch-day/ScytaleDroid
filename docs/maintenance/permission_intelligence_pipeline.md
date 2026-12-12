@@ -46,6 +46,13 @@ An unavailable matrix table raises a persistence error when a profile is availab
 
 Rows use **`apk_id` only when** report/metadata provides a real APK repository id (`apk_id` / `apkId` / `android_apk_id`). **`static_run_id` and `run_id` are not substituted** for `apk_id` — they are different keys and break linkage semantics.
 
+## Recorded permission input
+
+A present report permission section is used as recorded, even when it contains
+no requests or SDK fields are missing. APK re-extraction is a fallback only when
+the permission section is absent. An empty list alone does not establish that
+extraction completed; inspect the occurrence evidence state separately.
+
 ## Permission Intel availability
 
 - **Readiness** (menu or `scripts/db/permission_intel_readiness.py`): DSN resolution, **resolved database name** vs `android_permission_intel`, connectivity, required tables/views, dictionary read probe, governance gate, and **interpretation surfaces** used by the analysis catalog. Writes are **not** auto-probed.

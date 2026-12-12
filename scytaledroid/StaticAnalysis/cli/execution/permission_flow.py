@@ -123,6 +123,17 @@ def _permission_inputs_from_report(
     return declared, defined, {k: v for k, v in sdk.items() if v is not None}
 
 
+def _permission_inputs_for_artifact(
+    report: object | None, artifact_path: str,
+) -> tuple[list[tuple[str, str]], list[dict[str, str | None]], dict[str, str | None]]:
+    """Use recorded permission facts when present, including an empty result."""
+    permissions, definitions, sdk = _permission_inputs_from_report(report)
+    if getattr(report, "permissions", None) is None:
+        permissions, definitions, fallback_sdk = collect_permissions_and_sdk(artifact_path)
+        sdk = {**fallback_sdk, **sdk}
+    return permissions, definitions, sdk
+
+
 def execute_permission_scan(
     selection: ScopeSelection,
     params: RunParameters,
@@ -245,9 +256,7 @@ def execute_permission_scan(
         last_report = report
         last_category = group.category
 
-        permissions, defined, sdk = _permission_inputs_from_report(report)
-        if not permissions or (sdk.get("min") is None and sdk.get("target") is None):
-            permissions, defined, sdk = collect_permissions_and_sdk(str(artifact.path))
+        permissions, defined, sdk = _permission_inputs_for_artifact(report, str(artifact.path))
         manifest_label = None
         try:
             manifest_label = getattr(report.manifest, "app_label", None) if report else None
