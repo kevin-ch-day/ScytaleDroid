@@ -649,9 +649,12 @@ def analyze_apk(
     )
     permission_catalog = load_permission_catalog()
 
+    pi_catalog_selected = str(getattr(permission_catalog, "source_status", "")).startswith(
+        "permission_intel_v1_"
+    )
     protection_levels: dict[str, tuple[str, ...]] = {}
     for name, detail in (permission_details or {}).items():
-        if not detail:
+        if not detail or (pi_catalog_selected and name not in custom_definitions):
             continue
         level_raw = detail[0]
         if isinstance(level_raw, str):
@@ -674,7 +677,7 @@ def analyze_apk(
     )
     dangerous = tuple(
         sorted(
-            set(collect_dangerous_permissions(permission_details))
+            (set() if pi_catalog_selected else set(collect_dangerous_permissions(permission_details)))
             | {
                 name
                 for name, levels in protection_levels.items()

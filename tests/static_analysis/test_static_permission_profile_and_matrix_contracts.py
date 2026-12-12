@@ -216,7 +216,7 @@ def test_score_permission_uses_catalog_context_and_caps_severity() -> None:
         (),
         name="android.permission.health.READ_HEART_RATE",
     )
-    assert health_unprotected == 70
+    assert health_unprotected == 0
 
 
 def test_metrics_overlay_catalog_group_and_background() -> None:
@@ -424,3 +424,38 @@ def test_unresolved_android_framework_shorts_skips_catalog_hits() -> None:
         )
         == []
     )
+
+
+def test_v1_unknown_profiles_do_not_inherit_bundled_protection(monkeypatch) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+    from xml.etree.ElementTree import fromstring
+
+    from scytaledroid.StaticAnalysis.core.models import PermissionSummary
+    from scytaledroid.StaticAnalysis.modules.permissions import profile
+    from scytaledroid.StaticAnalysis.modules.permissions.catalog import PermissionCatalog
+
+    missed = "synthetic.permission.HEALTH"
+    local = "synthetic.permission.LOCAL"
+    permission_catalog = PermissionCatalog(
+        entries={}, version="fixture", case_sensitive=True,
+        source_status="permission_intel_v1_unavailable",
+    )
+    monkeypatch.setattr(profile, "fetch_framework_protections", lambda *_: (_ for _ in ()).throw(
+        AssertionError("v1 miss must not read legacy dictionary")
+    ))
+    context = SimpleNamespace(
+        permissions=PermissionSummary(
+            declared=(missed, local), dangerous=(missed,),
+            custom_definitions={local: {"protection_levels": ("signature",)}},
+            protection_levels={local: ("signature",)},
+        ),
+        permission_details={missed: ("dangerous",), local: ("signature",)},
+        permission_catalog=permission_catalog, manifest_root=fromstring("<manifest/>"),
+        apk_path=Path("fixture.apk"),
+    )
+    profiles = profile.build_permission_analysis(context).metrics["permission_profiles"]
+    assert profiles[missed]["protection"] == "unknown"
+    assert profiles[missed]["severity"] == 0
+    assert not profiles[missed]["is_runtime_dangerous"]
+    assert profiles[local]["protection"] == "signature"

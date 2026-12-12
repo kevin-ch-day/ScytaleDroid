@@ -68,15 +68,18 @@ def build_profiles(
         detail_entry = details.get(name, ())
         short = name.split(".")[-1].upper()
         tokens = normalize_tokens(detail_entry)
+        explicit_unknown = name in db_protections and db_protections[name] in (None, "")
         db_value = None
-        if db_protections:
+        if db_protections and not explicit_unknown:
             db_value = db_protections.get(name)
             if db_value in (None, ""):
                 db_value = db_protections.get(short)
         db_tokens = tokens_from_db(db_value) if db_value is not None else None
-        if db_tokens:
+        if explicit_unknown:
+            tokens = ()
+        elif db_tokens:
             tokens = db_tokens
-        is_runtime = "dangerous" in tokens or name in dangerous_set
+        is_runtime = "dangerous" in tokens or (name not in db_protections and name in dangerous_set)
         is_signature = any(token.startswith("signature") for token in tokens)
         is_privileged = "privileged" in tokens
         is_special = is_special_access(tokens)

@@ -170,6 +170,8 @@ def score_permission(
 
     del is_custom
     token_set = {str(token).strip().lower() for token in tokens if token}
+    if not token_set:
+        return 0
     impact_weights: list[float] = [
         float(_TOKEN_WEIGHTS[token]) for token in token_set if token in _TOKEN_WEIGHTS
     ]

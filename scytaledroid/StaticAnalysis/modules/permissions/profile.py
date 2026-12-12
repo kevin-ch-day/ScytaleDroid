@@ -60,15 +60,24 @@ def build_permission_analysis(context: DetectorContext) -> PermissionAnalysis:
     permission_details = _safe_permission_details(context)
     db_map: dict[str, str | None] = {}
     catalog = getattr(context, "permission_catalog", None)
+    pi_catalog_selected = str(getattr(catalog, "source_status", "")).startswith(
+        "permission_intel_v1_"
+    )
     if catalog is not None:
         for name in declared:
             try:
                 descriptor = catalog.describe(name)
             except Exception:
                 descriptor = None
-            if descriptor is not None and descriptor.protection:
+            if name in context.permissions.custom_definitions:
+                local = context.permissions.protection_levels.get(name, ())
+                db_map[name] = "|".join(local) if local else None
+            elif pi_catalog_selected:
+                protection = descriptor.protection if descriptor is not None else ()
+                db_map[name] = "|".join(protection) if protection else None
+            elif descriptor is not None and descriptor.protection:
                 db_map[name] = "|".join(descriptor.protection)
-    unresolved_shorts = _unresolved_android_framework_shorts(declared, db_map)
+    unresolved_shorts = () if pi_catalog_selected else _unresolved_android_framework_shorts(declared, db_map)
     if unresolved_shorts:
         short_map = fetch_framework_protections(unresolved_shorts)
         for short, value in (short_map or {}).items():
