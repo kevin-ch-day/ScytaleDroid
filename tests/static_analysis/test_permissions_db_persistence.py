@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
 from scytaledroid.Database.db_func.permissions import permission_dicts as permission_dicts_db
 
 _MODULE_PATH = (
@@ -341,3 +342,34 @@ def test_ordinary_scan_does_not_mutate_oem_or_malformed_intel(monkeypatch) -> No
     assert counts["unknown"] >= 1
     assert unknown_calls == []
     assert oem_calls == []
+
+
+@pytest.mark.parametrize("failed_read", [
+    "fetch_aosp_entries", "fetch_oem_entries", "fetch_vendor_prefix_rules"
+])
+def test_failed_catalog_read_stops_classification_and_mutation(monkeypatch, failed_read) -> None:
+    monkeypatch.setattr(permission_dicts_db, "fetch_aosp_entries", lambda *_a, **_k: {})
+    monkeypatch.setattr(permission_dicts_db, "fetch_oem_entries", lambda *_a, **_k: {})
+    monkeypatch.setattr(permission_dicts_db, "fetch_vendor_prefix_rules", lambda *_a, **_k: [])
+    def fail(*_a, **_k):
+        raise RuntimeError("unavailable")
+    monkeypatch.setattr(permission_dicts_db, failed_read, fail)
+    monkeypatch.setattr(permission_dicts_db, "upsert_unknown", lambda *_a, **_k: pytest.fail("write"))
+    monkeypatch.setattr(permission_dicts_db, "insert_queue", lambda *_a, **_k: pytest.fail("write"))
+    counts = permissions_db.persist_declared_permissions(
+        package_name="synthetic.package", version_name=None, version_code=None,
+        sha256=None, artifact_label=None, declared=("synthetic.permission.UNKNOWN",),
+        database_mutation_authorized=True,
+    )
+    assert counts == {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0, "unavailable": 1}
+
+
+def test_unavailable_classification_is_visible(capsys) -> None:
+    from scytaledroid.StaticAnalysis.cli.execution.permission_view import (
+        render_permission_persisted,
+    )
+
+    render_permission_persisted({"unavailable": 2})
+    output = capsys.readouterr().out
+    assert "classification unavailable" in output
+    assert "unavailable=2" in output

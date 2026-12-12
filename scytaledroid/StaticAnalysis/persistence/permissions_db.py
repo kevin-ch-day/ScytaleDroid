@@ -72,14 +72,6 @@ def persist_declared_permissions(
     - OEM/custom: non-framework permissions in requests or exact definitions.
     - Unknown: malformed/odd permissions (no namespace dot) observed in uses.
     """
-    try:
-        from scytaledroid.Database.db_func.permissions import permission_dicts as _pd
-    except Exception as exc:  # pragma: no cover - DB not configured
-        log.warning(
-            f"DB modules unavailable for permission persistence: {exc}", category="static_analysis"
-        )
-        return {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0}
-
     # Permission Intel string identities are case-insensitive. Collapse case
     # variants before writing so one manifest cannot increment the same ledger
     # row twice. Definition spelling wins over request spelling because the
@@ -104,6 +96,11 @@ def persist_declared_permissions(
     declared_names: Iterable[str] = tuple(
         combined_by_identity[key] for key in sorted(combined_by_identity)
     )
+    try:
+        from scytaledroid.Database.db_func.permissions import permission_dicts as _pd
+    except Exception:
+        return {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0,
+                "unavailable": len(declared_names)}
     aosp_candidates = [
         str(n)
         for n in declared_names
@@ -111,19 +108,14 @@ def persist_declared_permissions(
     ]
     try:
         aosp_entries = _pd.fetch_aosp_entries(aosp_candidates, case_insensitive=True)
-    except Exception:
-        aosp_entries = {}
-    aosp_lower = {key.lower(): value for key, value in aosp_entries.items()}
-
-    try:
         oem_entries = _pd.fetch_oem_entries(declared_names)
-    except Exception:
-        oem_entries = {}
-
-    try:
         vendor_prefix_rules = _pd.fetch_vendor_prefix_rules()
     except Exception:
-        vendor_prefix_rules = []
+        # A failed catalog read is unavailable evidence, not an empty catalog.
+        # Do not classify or queue entries against a partial lookup.
+        return {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0,
+                "unavailable": len(declared_names)}
+    aosp_lower = {key.lower(): value for key, value in aosp_entries.items()}
 
     counts = {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0}
     mutation_authorized = permission_intel_mutation_authorized(database_mutation_authorized)
