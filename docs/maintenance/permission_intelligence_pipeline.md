@@ -63,6 +63,10 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   This check does not establish source completeness or resolve declaration
   conflicts. Analysis catalog lookups use exact permission spelling.
   Missing interpretation views are a **WARN**, not a paper-grade failure.
+  The exact-name lookup exposes a disposition for each input, preserving raw
+  spelling and explaining unqueryable or unmatched names. An invalid input is
+  omitted from the SQL query without blocking other queryable names; only an
+  exact returned identity is a match. The rows-only API returns matched rows.
 
 ## Persistence audit JSON (historical runs)
 

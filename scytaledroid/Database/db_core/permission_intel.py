@@ -9,9 +9,11 @@ Phase 5 posture:
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import db_config
@@ -503,37 +505,152 @@ def _materialize_v1_permission_rows(
     return materialized
 
 
-def fetch_v1_permission_rows(values: Sequence[str]) -> list[dict[str, Any]]:
-    """Return exact-case accepted v1 platform references from deployed views."""
-    items_list: list[str] = []
-    for value in values:
-        if not isinstance(value, str) or not value.strip():
-            continue
-        if value != value.strip():
-            raise ValueError("canonical permission must not contain surrounding whitespace")
-        items_list.append(value)
-    items = tuple(items_list)
-    if not items:
-        return []
-    gate = fetch_v1_catalog_gate()
-    placeholders = ",".join(["%s"] * len(items))
-    rows = run_sql(
-        f"""
-        {_V1_PERMISSION_SELECT}
-         WHERE BINARY sp.canonical_permission IN ({placeholders})
-           AND sp.authority_class IN (
-               'AOSP_PUBLIC', 'AOSP_HIDDEN', 'AOSP_INTERNAL', 'AOSP_MODULE'
-           )
-           AND sp.catalog_release_id = %s
-           AND sp.catalog_digest = %s
-        """,
-        (*items, gate["catalog_release_id"], gate["catalog_digest"]),
-        fetch="all",
-        dictionary=True,
-        query_name="permission_intel.fetch_v1_permission_rows",
-        read_only=True,
+V1_QUERY_WIDTH_CHARACTERS = 512
+
+
+@dataclass(frozen=True, slots=True)
+class V1PermissionNameDisposition:
+    """One requested permission name, kept exactly as received.
+
+    ``raw`` is never trimmed, folded, normalized or truncated. ``queryable`` says
+    whether the name was sent to the exact-case reference query; a name that was
+    not sent is still retained here with the diagnostics that kept it out.
+    Diagnostics never confer identity: ``disposition`` is ``EXACT_MATCH`` only when
+    a returned reference row carries byte-identical ``canonical_permission``.
+    """
+
+    raw: object
+    raw_sha256: str | None
+    utf8_bytes: int | None
+    code_points: int | None
+    queryable: bool
+    diagnostics: tuple[str, ...]
+    disposition: str = "UNMATCHED"
+    canonical: str | None = None
+
+    @property
+    def matched(self) -> bool:
+        return self.disposition == "EXACT_MATCH"
+
+    @property
+    def reason(self) -> str | None:
+        """First diagnostic for an unmatched name; ``None`` for an exact match."""
+        if self.matched:
+            return None
+        return self.diagnostics[0] if self.diagnostics else "no_exact_catalog_entry"
+
+
+@dataclass(frozen=True, slots=True)
+class V1PermissionLookup:
+    """Result of one exact-case reference lookup: every input name plus matched rows."""
+
+    names: tuple[V1PermissionNameDisposition, ...]
+    rows: list[dict[str, Any]]
+
+    @property
+    def matched(self) -> tuple[V1PermissionNameDisposition, ...]:
+        return tuple(name for name in self.names if name.matched)
+
+    @property
+    def unmatched(self) -> tuple[V1PermissionNameDisposition, ...]:
+        return tuple(name for name in self.names if not name.matched)
+
+
+def classify_v1_permission_name(value: object) -> V1PermissionNameDisposition:
+    """Decide whether one raw name can be sent to the exact-case query. Never raises.
+
+    Empty names, names with surrounding whitespace, names containing control
+    characters and names wider than :data:`V1_QUERY_WIDTH_CHARACTERS` are not
+    queryable: they are left out of the SQL request and retained raw with a reason.
+    Every other string is sent exactly as received.
+    """
+
+    if not isinstance(value, str):
+        return V1PermissionNameDisposition(
+            raw=value,
+            raw_sha256=None,
+            utf8_bytes=None,
+            code_points=None,
+            queryable=False,
+            diagnostics=("not_text",),
+        )
+    encoded = value.encode("utf-8", "surrogatepass")
+    notes: list[str] = []
+    if not value:
+        notes.append("empty")
+    if value != value.strip():
+        notes.append("outer_whitespace")
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+        notes.append("control_character")
+    if len(value) > V1_QUERY_WIDTH_CHARACTERS:
+        notes.append("exceeds_query_width")
+    return V1PermissionNameDisposition(
+        raw=value,
+        raw_sha256=hashlib.sha256(encoded).hexdigest(),
+        utf8_bytes=len(encoded),
+        code_points=len(value),
+        queryable=not notes,
+        diagnostics=tuple(notes),
     )
-    return _materialize_v1_permission_rows(rows, gate)
+
+
+def fetch_v1_permission_lookup(values: Sequence[object]) -> V1PermissionLookup:
+    """Look up exact-case accepted v1 platform references for every requested name.
+
+    Returns one disposition per input, in input order, with the raw name retained
+    exactly as received, plus the matched reference rows from the deployed views.
+    Unqueryable names (see :func:`classify_v1_permission_name`) never reach SQL and
+    never raise; they come back ``UNMATCHED`` with their diagnostics.
+    """
+
+    dispositions = [classify_v1_permission_name(value) for value in values]
+    items = tuple(str(name.raw) for name in dispositions if name.queryable)
+    rows: list[dict[str, Any]] = []
+    if items:
+        gate = fetch_v1_catalog_gate()
+        placeholders = ",".join(["%s"] * len(items))
+        fetched = run_sql(
+            f"""
+            {_V1_PERMISSION_SELECT}
+             WHERE BINARY sp.canonical_permission IN ({placeholders})
+               AND sp.authority_class IN (
+                   'AOSP_PUBLIC', 'AOSP_HIDDEN', 'AOSP_INTERNAL', 'AOSP_MODULE'
+               )
+               AND sp.catalog_release_id = %s
+               AND sp.catalog_digest = %s
+            """,
+            (*items, gate["catalog_release_id"], gate["catalog_digest"]),
+            fetch="all",
+            dictionary=True,
+            query_name="permission_intel.fetch_v1_permission_rows",
+            read_only=True,
+        )
+        rows = _materialize_v1_permission_rows(fetched, gate)
+    # Identity is byte equality with a returned row, never a folded comparison.
+    returned = {
+        row.get("canonical_permission")
+        for row in rows
+        if isinstance(row.get("canonical_permission"), str)
+    }
+    names: list[V1PermissionNameDisposition] = []
+    for name in dispositions:
+        if name.queryable and name.raw in returned:
+            names.append(replace(name, disposition="EXACT_MATCH", canonical=str(name.raw)))
+        elif name.diagnostics:
+            names.append(name)
+        else:
+            names.append(replace(name, diagnostics=("no_exact_catalog_entry",)))
+    return V1PermissionLookup(names=tuple(names), rows=rows)
+
+
+def fetch_v1_permission_rows(values: Sequence[object]) -> list[dict[str, Any]]:
+    """Return exact-case accepted v1 platform references from deployed views.
+
+    Thin projection of :func:`fetch_v1_permission_lookup` for callers that only
+    need the matched rows. It never raises on a name's spelling.
+    """
+
+    return fetch_v1_permission_lookup(values).rows
 
 
 def fetch_v1_permission_catalog_rows() -> list[dict[str, Any]]:
@@ -916,6 +1033,8 @@ __all__ = [
     "fetch_aosp_permission_catalog_rows",
     "fetch_v1_catalog_gate",
     "fetch_v1_permission_catalog_rows",
+    "classify_v1_permission_name",
+    "fetch_v1_permission_lookup",
     "fetch_v1_permission_rows",
     "fetch_oem_permission_dict_rows",
     "fetch_oem_permission_catalog_rows",

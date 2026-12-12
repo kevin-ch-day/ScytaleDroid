@@ -79,14 +79,31 @@ def test_v1_lookup_is_binary_and_uses_deployed_views(monkeypatch) -> None:
     )
 
 
-def test_v1_lookup_rejects_surrounding_whitespace_before_gate(monkeypatch) -> None:
+def test_v1_lookup_preserves_unqueryable_names_without_catalog_access(monkeypatch) -> None:
     monkeypatch.setattr(
-        permission_intel,
-        "fetch_v1_catalog_gate",
-        lambda: pytest.fail("invalid exact token must fail before catalog lookup"),
+        permission_intel, "fetch_v1_catalog_gate", lambda: pytest.fail("unexpected catalog lookup")
     )
-    with pytest.raises(ValueError, match="surrounding whitespace"):
-        permission_intel.fetch_v1_permission_rows([" android.permission.INTERNET"])
+    values = [" synthetic.permission.TEST", "x" * 513, "", "bad\x00name", 123]
+    result = permission_intel.fetch_v1_permission_lookup(values)
+    assert [item.raw for item in result.names] == values
+    assert not result.rows
+    assert all(not item.queryable and not item.matched for item in result.names)
+    assert result.names[0].reason == "outer_whitespace"
+    assert result.names[1].reason == "exceeds_query_width"
+
+
+def test_v1_lookup_keeps_valid_names_when_batch_contains_bad_name(monkeypatch) -> None:
+    name = "synthetic.permission.TEST"
+    gate = {"catalog_release_id": "fixture", "catalog_digest": "fixture", "exhaustive_scope": False}
+    monkeypatch.setattr(permission_intel, "fetch_v1_catalog_gate", lambda: gate)
+    def fake_sql(_query, params, **_kwargs):
+        assert params == (name, name.lower(), "fixture", "fixture")
+        return [{"canonical_permission": name}]
+    monkeypatch.setattr(permission_intel, "run_sql", fake_sql)
+    result = permission_intel.fetch_v1_permission_lookup([" " + name, name, name.lower()])
+    assert [item.raw for item in result.names] == [" " + name, name, name.lower()]
+    assert [item.disposition for item in result.names] == ["UNMATCHED", "EXACT_MATCH", "UNMATCHED"]
+    assert result.rows[0]["canonical_permission"] == name
 
 
 def test_v1_full_catalog_is_limited_to_accepted_aosp_authorities(monkeypatch) -> None:
