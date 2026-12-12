@@ -47,20 +47,24 @@ def _kind(non_permission: str, anomaly: str) -> str:
 
 
 def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionInterpretation:
-    canonical = _text(row.get("canonical_permission")) or None
+    candidate = row.get("canonical_permission")
+    canonical = candidate if isinstance(candidate, str) and candidate else None
     exact = bool(canonical and token == canonical)
     case_only = bool(canonical and not exact and token.lower() == canonical.lower())
     authority = _text(row.get("authority_class")).upper()
     fact_scope = _text(row.get("fact_scope")).lower()
     fact_source = _text(row.get("fact_source_type")).lower()
-    fact_permission = _text(row.get("fact_permission_string"))
+    fact_value = row.get("fact_permission_string")
+    fact_permission = fact_value if isinstance(fact_value, str) else ""
     fact_exact = bool(fact_permission and token == fact_permission)
     fact_lifecycle = _text(row.get("fact_lifecycle")).lower()
     catalog_lifecycle = _text(row.get("catalog_lifecycle")).lower()
     legacy_lifecycle = _text(row.get("legacy_lifecycle")).lower()
     feature = _text(row.get("feature_dependency")) or None
     conflicts = int(row.get("unresolved_conflict_count") or 0)
-    protection = _text(row.get("catalog_protection") or row.get("fact_protection")) or None
+    catalog_protection = _text(row.get("catalog_protection")) if exact else ""
+    fact_protection = _text(row.get("fact_protection")) if fact_exact else ""
+    protection = catalog_protection or fact_protection or None
     historical = catalog_lifecycle in _HISTORICAL or (
         fact_exact
         and (fact_scope == "removed_api" or fact_lifecycle in _HISTORICAL)
@@ -146,7 +150,7 @@ def interpret_permission_row(token: str, row: dict[str, object]) -> PermissionIn
     elif (
         fact_exact
         and fact_scope == "permission_definition"
-        and token == _text(row.get("oem_permission_string"))
+        and token == row.get("oem_permission_string")
         and row.get("resolved_oem_vendor_id") is not None
     ):
         scope, kind = "OEM_OR_VENDOR", "PERMISSION"

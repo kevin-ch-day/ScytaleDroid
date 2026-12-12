@@ -315,3 +315,38 @@ def test_fetch_current_interpretations_caches_token_batches(monkeypatch) -> None
         ("android.permission.INTERNET",),
         ("android.permission.INTERNET",),
     ]
+
+
+def test_padded_source_identity_does_not_authorize_unpadded_observation():
+    token = "synthetic.permission.Example"
+    result = interpret_permission_row(token, {
+        "canonical_permission": " " + token,
+        "authority_class": "AOSP_PUBLIC",
+        "catalog_protection": "dangerous",
+    })
+    assert not result.platform_authority_accepted
+    assert result.protection_result is None
+
+
+def test_padded_fact_identity_does_not_authorize_unpadded_observation():
+    token = "synthetic.permission.Example"
+    result = interpret_permission_row(token, {
+        "fact_permission_string": token + " ",
+        "fact_scope": "provider_permission",
+        "fact_source_type": "aosp_framework",
+        "fact_protection": "dangerous",
+    })
+    assert result.authority_scope != "AOSP_PROVIDER_ACL"
+    assert result.protection_result is None
+
+
+def test_other_identity_fact_does_not_supply_catalog_protection():
+    token = "synthetic.permission.Example"
+    result = interpret_permission_row(token, {
+        "canonical_permission": token,
+        "authority_class": "AOSP_PUBLIC",
+        "fact_permission_string": token + " ",
+        "fact_protection": "dangerous",
+    })
+    assert result.platform_authority_accepted
+    assert result.protection_result is None
