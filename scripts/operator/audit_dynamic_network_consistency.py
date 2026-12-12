@@ -44,10 +44,12 @@ def _db_connect():
     scheme = _normalize_db_scheme(parsed.scheme)
     if scheme not in {"mysql", "mariadb"}:
         raise SystemExit(f"Unsupported DB scheme: {parsed.scheme}")
+    if not parsed.hostname:
+        raise SystemExit("Database configuration requires an explicit host")
     return mysql.connector.connect(
         user=parsed.username,
         password=parsed.password,
-        host=parsed.hostname or "localhost",
+        host=parsed.hostname,
         port=parsed.port or 3306,
         database=(parsed.path or "").lstrip("/"),
     )
@@ -66,7 +68,9 @@ def _compose_db_url_from_parts() -> str | None:
         return None
     user = (os.environ.get("SCYTALEDROID_DB_USER") or "").strip()
     passwd = (os.environ.get("SCYTALEDROID_DB_PASSWD") or "").strip()
-    host = (os.environ.get("SCYTALEDROID_DB_HOST") or "").strip() or "localhost"
+    host = (os.environ.get("SCYTALEDROID_DB_HOST") or "").strip()
+    if not host:
+        return None
     port = (os.environ.get("SCYTALEDROID_DB_PORT") or "").strip() or "3306"
     scheme = _normalize_db_scheme(os.environ.get("SCYTALEDROID_DB_SCHEME") or "mysql")
     auth = user
