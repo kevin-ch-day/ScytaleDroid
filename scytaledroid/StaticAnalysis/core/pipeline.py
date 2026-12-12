@@ -693,6 +693,8 @@ def analyze_apk(
         protection_levels=protection_levels,
         custom_definitions=custom_definitions,
         catalog_snapshot=catalog_snapshot,
+        catalog_source_status=str(getattr(permission_catalog, "source_status", "unspecified")),
+        catalog_version=str(getattr(permission_catalog, "version", "0")),
         occurrence_evidence=permission_occurrence_evidence,
         occurrence_evidence_product=permission_occurrence_product,
     )

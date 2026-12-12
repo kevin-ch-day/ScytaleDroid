@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ def _normalise_tokens(raw: object) -> tuple[str, ...]:
 
 
 _ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+_OFFLINE_YAML_ENV = "SCYTALEDROID_PERMISSION_OFFLINE_YAML"
 _SHADOW_MODE_ENV = "SCYTALEDROID_PERMISSION_INTEL_V1_SHADOW_MODE"
 _SHADOW_MODES = frozenset({"LEGACY_ONLY", "COMPARE_ONLY"})
 
@@ -103,6 +106,7 @@ class PermissionCatalog:
         entries: Mapping[str, PermissionDescriptor],
         version: str,
         case_sensitive: bool = False,
+        source_status: str = "unspecified",
     ) -> None:
         self._case_sensitive = case_sensitive
         self._entries = {
@@ -110,6 +114,7 @@ class PermissionCatalog:
             for name, descriptor in entries.items()
         }
         self.version = version
+        self.source_status = source_status
 
     def describe(self, name: str) -> PermissionDescriptor | None:
         key = name if self._case_sensitive else name.lower()
@@ -220,7 +225,11 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
         applicability_state = "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"
         protection_state = "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"
     elif identity_status != "ACCEPTED":
-        declaration_state = "HISTORICAL_DECLARATION_ONLY" if identity_status == "RETIRED" else "CURRENT_IDENTITY_NOT_ACCEPTED"
+        declaration_state = (
+            "HISTORICAL_DECLARATION_ONLY"
+            if identity_status == "RETIRED"
+            else "CURRENT_IDENTITY_NOT_ACCEPTED"
+        )
         applicability_state = "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"
         protection_state = "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"
     elif row.get("source_provenance_status") != "PRESENT":
@@ -228,9 +237,7 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
         protection_state = "UNKNOWN_SOURCE_PROVENANCE_MISSING"
     protection_expr = row.get("compatibility_protection_expression") or row.get("protection_base")
     tokens = (
-        tuple()
-        if protection_state.startswith("UNKNOWN_")
-        else _normalise_tokens(protection_expr)
+        tuple() if protection_state.startswith("UNKNOWN_") else _normalise_tokens(protection_expr)
     )
     group = _canonical_permission_group(row.get("permission_group"))
     background = str(row.get("background_permission") or "").strip() or None
@@ -252,79 +259,35 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
     )
 
 
-def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str]:
+def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str, str]:
+    """Load accepted v1 definitions only; a scoped miss remains unknown."""
     try:
         from scytaledroid.Database.db_core import permission_intel as intel_q
-    except Exception:
-        return {}, "0"
 
-    if not intel_q.is_permission_intel_configured():
-        return {}, "0"
-
-    entries: MutableMapping[str, PermissionDescriptor] = {}
-    present: set[str] = set()
-
-    def _add(descriptor: PermissionDescriptor) -> None:
-        key = descriptor.name
-        if not key or key in present:
-            return
-        present.add(key)
-        entries[descriptor.name] = descriptor
-
-    try:
-        for row in intel_q.fetch_v1_permission_catalog_rows() or []:
+        if not intel_q.is_permission_intel_configured():
+            return {}, "0", "not_configured"
+        rows = intel_q.fetch_v1_permission_catalog_rows() or []
+        entries: MutableMapping[str, PermissionDescriptor] = {}
+        for row in rows:
             if not row:
                 continue
             descriptor = _descriptor_from_v1_row(row)
             if descriptor is not None:
-                _add(descriptor)
-    except Exception:
-        pass
-
-    # A legacy case variant of a v1 name is not evidence for the v1 identity.
-    v1_names_folded = {name.casefold() for name in entries}
-
-    try:
-        for row in intel_q.fetch_aosp_permission_catalog_rows() or []:
-            if not row:
-                continue
-            name = str(row[0] or "")
-            protection = str(row[1] or "").strip()
-            if not name or not protection or (name not in entries and name.casefold() in v1_names_folded):
-                continue
-            _add(
-                PermissionDescriptor(
-                    name=name,
-                    protection=_normalise_tokens(protection),
-                    source="permission_intel_aosp_dict",
-                    added_api=_coerce_int(row[2] if len(row) > 2 else None),
-                    deprecated_api=_coerce_int(row[3] if len(row) > 3 else None),
-                )
+                if descriptor.name in entries:
+                    raise ValueError("duplicate exact v1 catalog identity")
+                entries[descriptor.name] = descriptor
+        materialized = sorted(
+            (dict(row) for row in rows if row),
+            key=lambda row: str(row.get("canonical_permission") or ""),
+        )
+        digest = hashlib.sha256(
+            json.dumps(materialized, sort_keys=True, separators=(",", ":"), default=str).encode(
+                "utf-8"
             )
+        ).hexdigest()
+        return entries, f"permission_intel_v1_sha256:{digest}", "available" if entries else "empty"
     except Exception:
-        pass
-
-    try:
-        for row in intel_q.fetch_oem_permission_catalog_rows() or []:
-            if not row:
-                continue
-            name = str(row[0] or "")
-            protection = str(row[1] or "").strip()
-            if not name or not protection or (name not in entries and name.casefold() in v1_names_folded):
-                continue
-            _add(
-                PermissionDescriptor(
-                    name=name,
-                    protection=_normalise_tokens(protection),
-                    source="permission_intel_oem_dict",
-                )
-            )
-    except Exception:
-        pass
-
-    if not entries:
-        return {}, "0"
-    return entries, str(len(entries))
+        return {}, "0", "unavailable"
 
 
 def _coerce_int(value: object) -> int | None:
@@ -366,27 +329,45 @@ def _default_catalog_paths() -> tuple[Path, ...]:
 
 @lru_cache(maxsize=1)
 def load_permission_catalog() -> PermissionCatalog:
-    """Load the analysis catalog: deployed Permission Intel v1, then YAML.
-
-    YAML is the offline fallback when Permission Intel is unset, unreachable,
-    or the accepted v1 projection is empty. Call
-    :func:`load_permission_catalog_shadow` for an isolated COMPARE_ONLY read.
-    """
-
-    db_entries, db_version = _load_db_catalog()
-    if db_entries:
-        return PermissionCatalog(entries=db_entries, version=db_version, case_sensitive=True)
+    """Load accepted v1 or explicitly opted-in non-authoritative offline YAML."""
+    db_entries, db_version, db_status = _load_db_catalog()
+    if db_status == "available":
+        return PermissionCatalog(
+            entries=db_entries,
+            version=db_version,
+            case_sensitive=True,
+            source_status="permission_intel_v1_available",
+        )
+    if db_status in {"unavailable", "empty"}:
+        return PermissionCatalog(
+            entries={},
+            version=db_version,
+            case_sensitive=True,
+            source_status=f"permission_intel_v1_{db_status}",
+        )
+    if os.getenv(_OFFLINE_YAML_ENV) != "1":
+        return PermissionCatalog(
+            entries={},
+            version="0",
+            case_sensitive=True,
+            source_status="permission_intel_v1_not_configured",
+        )
     for path in _default_catalog_paths():
         try:
-            origin = path.stem
-            entries = _load_yaml_catalog(path, origin=f"fallback_non_authoritative:{origin}")
+            entries = _load_yaml_catalog(path, origin=f"fallback_non_authoritative:{path.stem}")
         except Exception:
             continue
         if entries:
             version = path.stat().st_mtime_ns if path.exists() else 0
-            return PermissionCatalog(entries=entries, version=str(version))
-    # Fallback to empty catalog so lookups still succeed deterministically.
-    return PermissionCatalog(entries={}, version="0")
+            return PermissionCatalog(
+                entries=entries,
+                version=str(version),
+                case_sensitive=True,
+                source_status="offline_yaml_non_authoritative",
+            )
+    return PermissionCatalog(
+        entries={}, version="0", case_sensitive=True, source_status="offline_yaml_unavailable"
+    )
 
 
 def load_permission_catalog_shadow() -> PermissionCatalog | None:
@@ -405,10 +386,15 @@ def load_permission_catalog_shadow() -> PermissionCatalog | None:
     if mode == "LEGACY_ONLY":
         return None
 
-    entries, version = _load_db_catalog()
-    if not entries:
+    entries, version, status = _load_db_catalog()
+    if status != "available":
         return None
-    return PermissionCatalog(entries=entries, version=version, case_sensitive=True)
+    return PermissionCatalog(
+        entries=entries,
+        version=version,
+        case_sensitive=True,
+        source_status="permission_intel_v1_compare_only",
+    )
 
 
 def discover_catalog_paths() -> tuple[Path, ...]:

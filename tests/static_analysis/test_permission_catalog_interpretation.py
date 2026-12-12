@@ -22,16 +22,16 @@ def test_numeric_android_protection_levels_use_base_mask() -> None:
 def _install_yaml_paths(tmp_path, monkeypatch) -> None:
     source = tmp_path / "framework_permissions.yaml"
     source.write_text(
-        "- name: android.permission.INTERNET\n"
-        "  protection: normal\n"
-        "  source: legacy_fixture\n",
+        "- name: android.permission.INTERNET\n  protection: normal\n  source: legacy_fixture\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(catalog, "_default_catalog_paths", lambda: (source,))
     catalog.load_permission_catalog.cache_clear()
 
 
-def _stub_permission_intel_reads(monkeypatch, *, v1_rows=None, aosp_rows=None, oem_rows=None) -> None:
+def _stub_permission_intel_reads(
+    monkeypatch, *, v1_rows=None, aosp_rows=None, oem_rows=None
+) -> None:
     from scytaledroid.Database.db_core import permission_intel
 
     monkeypatch.setattr(permission_intel, "is_permission_intel_configured", lambda: True)
@@ -40,9 +40,13 @@ def _stub_permission_intel_reads(monkeypatch, *, v1_rows=None, aosp_rows=None, o
             {"identity_status": "ACCEPTED", "source_provenance_status": "PRESENT", **row}
             for row in v1_rows
         ]
-        monkeypatch.setattr(permission_intel, "fetch_v1_permission_catalog_rows", lambda: accepted_rows)
+        monkeypatch.setattr(
+            permission_intel, "fetch_v1_permission_catalog_rows", lambda: accepted_rows
+        )
     if aosp_rows is not None:
-        monkeypatch.setattr(permission_intel, "fetch_aosp_permission_catalog_rows", lambda: aosp_rows)
+        monkeypatch.setattr(
+            permission_intel, "fetch_aosp_permission_catalog_rows", lambda: aosp_rows
+        )
     if oem_rows is not None:
         monkeypatch.setattr(permission_intel, "fetch_oem_permission_catalog_rows", lambda: oem_rows)
 
@@ -63,9 +67,10 @@ def test_unknown_conditional_protection_remains_explicit(monkeypatch) -> None:
         aosp_rows=[],
         oem_rows=[],
     )
-    entries, version = catalog._load_db_catalog()  # noqa: SLF001
+    entries, version, status = catalog._load_db_catalog()  # noqa: SLF001
     descriptor = entries["android.permission.DEVICE_POWER"]
-    assert version == "1"
+    assert version.startswith("permission_intel_v1_sha256:")
+    assert status == "available"
     assert descriptor.protection == ()
     assert descriptor.guard_strength() == "unknown"
     assert descriptor.source == "permission_intel_v1"
@@ -92,10 +97,11 @@ def test_interpretation_state_is_retained_in_snapshots() -> None:
     assert row["guard_strength"] == "unknown"
 
 
-def test_yaml_fallback_when_permission_intel_not_configured(tmp_path, monkeypatch) -> None:
+def test_yaml_opt_in_when_permission_intel_not_configured(tmp_path, monkeypatch) -> None:
     from scytaledroid.Database.db_core import permission_intel
 
     monkeypatch.delenv("SCYTALEDROID_PERMISSION_INTEL_V1_SHADOW_MODE", raising=False)
+    monkeypatch.setenv("SCYTALEDROID_PERMISSION_OFFLINE_YAML", "1")
     monkeypatch.setattr(permission_intel, "is_permission_intel_configured", lambda: False)
     monkeypatch.setattr(
         permission_intel,
@@ -106,6 +112,7 @@ def test_yaml_fallback_when_permission_intel_not_configured(tmp_path, monkeypatc
 
     authoritative = catalog.load_permission_catalog()
     assert authoritative.describe("android.permission.INTERNET").source == "legacy_fixture"
+    assert authoritative.source_status == "offline_yaml_non_authoritative"
     assert catalog.load_permission_catalog_shadow() is None
 
 
@@ -158,10 +165,11 @@ def test_candidate_compare_only_is_separate_diagnostic(tmp_path, monkeypatch) ->
     assert candidate.describe("android.permission.INTERNET").source == "permission_intel_v1"
 
 
-def test_yaml_fallback_when_permission_intel_read_fails(tmp_path, monkeypatch) -> None:
+def test_configured_unavailable_does_not_fall_back_to_yaml(tmp_path, monkeypatch) -> None:
     from scytaledroid.Database.db_core import permission_intel
 
     monkeypatch.setenv("SCYTALEDROID_PERMISSION_INTEL_V1_SHADOW_MODE", "COMPARE_ONLY")
+    monkeypatch.setenv("SCYTALEDROID_PERMISSION_OFFLINE_YAML", "1")
     monkeypatch.setattr(permission_intel, "is_permission_intel_configured", lambda: True)
 
     def _boom():
@@ -174,8 +182,9 @@ def test_yaml_fallback_when_permission_intel_read_fails(tmp_path, monkeypatch) -
 
     loaded = catalog.load_permission_catalog()
     assert catalog.load_permission_catalog_shadow() is None
-    assert loaded.guard_strength("android.permission.INTERNET") == "weak"
-    assert loaded.describe("android.permission.INTERNET").source == "legacy_fixture"
+    assert loaded.guard_strength("android.permission.INTERNET") == "unknown"
+    assert loaded.describe("android.permission.INTERNET") is None
+    assert loaded.source_status == "permission_intel_v1_unavailable"
 
 
 def test_v1_internal_group_and_background_flow_into_descriptor(monkeypatch) -> None:
@@ -206,8 +215,9 @@ def test_v1_internal_group_and_background_flow_into_descriptor(monkeypatch) -> N
         aosp_rows=[],
         oem_rows=[],
     )
-    entries, version = catalog._load_db_catalog()  # noqa: SLF001
-    assert version == "2"
+    entries, version, status = catalog._load_db_catalog()  # noqa: SLF001
+    assert version.startswith("permission_intel_v1_sha256:")
+    assert status == "available"
     internal = entries["android.permission.READ_FRAME_BUFFER"]
     assert internal.protection == ("internal", "signature")
     assert internal.guard_strength() == "signature"
@@ -246,7 +256,7 @@ def test_v1_permission_group_shortens_and_drops_undefined(monkeypatch) -> None:
         aosp_rows=[],
         oem_rows=[],
     )
-    entries, _version = catalog._load_db_catalog()  # noqa: SLF001
+    entries, _version, _status = catalog._load_db_catalog()  # noqa: SLF001
     health = entries["android.permission.health.READ_HEART_RATE"]
     assert health.permission_group == "HEALTH"
     camera = entries["android.permission.CAMERA"]
@@ -254,7 +264,7 @@ def test_v1_permission_group_shortens_and_drops_undefined(monkeypatch) -> None:
     assert camera.background_permission == "android.permission.BACKGROUND_CAMERA"
 
 
-def test_aosp_dict_supplement_fills_protected_names_missing_from_v1(monkeypatch) -> None:
+def test_legacy_dictionaries_do_not_supplement_v1(monkeypatch) -> None:
     _stub_permission_intel_reads(
         monkeypatch,
         v1_rows=[
@@ -272,15 +282,11 @@ def test_aosp_dict_supplement_fills_protected_names_missing_from_v1(monkeypatch)
             ("com.samsung.android.knox.permission.KNOX_CUSTOM_SETTING", "signature"),
         ],
     )
-    entries, version = catalog._load_db_catalog()  # noqa: SLF001
-    assert version == "3"
+    entries, version, status = catalog._load_db_catalog()  # noqa: SLF001
+    assert version.startswith("permission_intel_v1_sha256:")
+    assert status == "available"
+    assert set(entries) == {"android.permission.INTERNET"}
     assert entries["android.permission.INTERNET"].source == "permission_intel_v1"
-    assert entries["android.permission.BOOT_COMPLETED"].source == "permission_intel_aosp_dict"
-    assert entries["android.permission.BOOT_COMPLETED"].guard_strength() == "weak"
-    assert "android.permission.ACCESS_ADSERVICES_TOPICS" not in entries
-    knox = entries["com.samsung.android.knox.permission.KNOX_CUSTOM_SETTING"]
-    assert knox.source == "permission_intel_oem_dict"
-    assert knox.guard_strength() == "signature"
 
 
 def test_merge_protection_levels_keeps_apk_values_and_fills_catalog_gaps() -> None:
@@ -320,17 +326,25 @@ def test_candidate_shadow_mode_rejects_unknown_values(monkeypatch) -> None:
 
 
 def test_v1_missing_identity_or_provenance_never_promotes_protection() -> None:
-    base = {"canonical_permission": "synthetic.permission.TEST",
-            "compatibility_protection_expression": "dangerous"}
+    base = {
+        "canonical_permission": "synthetic.permission.TEST",
+        "compatibility_protection_expression": "dangerous",
+    }
     cases = [
         ({}, "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"),
-        ({"identity_status": "CANDIDATE", "source_provenance_status": "PRESENT"},
-         "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"),
-        ({"identity_status": "RETIRED", "source_provenance_status": "PRESENT"},
-         "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"),
+        (
+            {"identity_status": "CANDIDATE", "source_provenance_status": "PRESENT"},
+            "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED",
+        ),
+        (
+            {"identity_status": "RETIRED", "source_provenance_status": "PRESENT"},
+            "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED",
+        ),
         ({"identity_status": "ACCEPTED"}, "UNKNOWN_SOURCE_PROVENANCE_MISSING"),
-        ({"identity_status": "ACCEPTED", "source_provenance_status": "UNAVAILABLE"},
-         "UNKNOWN_SOURCE_PROVENANCE_MISSING"),
+        (
+            {"identity_status": "ACCEPTED", "source_provenance_status": "UNAVAILABLE"},
+            "UNKNOWN_SOURCE_PROVENANCE_MISSING",
+        ),
     ]
     for evidence, expected_state in cases:
         result = catalog._descriptor_from_v1_row({**base, **evidence})
@@ -363,3 +377,47 @@ def test_deployed_catalog_keeps_case_distinct_and_does_not_trim(monkeypatch) -> 
     assert loaded.describe(" " + upper) is None
     assert catalog.classify_permission(" " + upper, catalog=loaded) == ("unknown", ())
     assert loaded.merge_protection_levels([" " + upper]) == {}
+
+
+def test_unconfigured_catalog_requires_explicit_offline_opt_in(tmp_path, monkeypatch) -> None:
+    from scytaledroid.Database.db_core import permission_intel
+
+    monkeypatch.delenv("SCYTALEDROID_PERMISSION_OFFLINE_YAML", raising=False)
+    monkeypatch.setattr(permission_intel, "is_permission_intel_configured", lambda: False)
+    _install_yaml_paths(tmp_path, monkeypatch)
+    loaded = catalog.load_permission_catalog()
+    assert loaded.source_status == "permission_intel_v1_not_configured"
+    assert loaded.guard_strength("android.permission.INTERNET") == "unknown"
+
+
+def test_configured_empty_catalog_does_not_fall_back(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCYTALEDROID_PERMISSION_OFFLINE_YAML", "1")
+    _stub_permission_intel_reads(monkeypatch, v1_rows=[])
+    _install_yaml_paths(tmp_path, monkeypatch)
+    loaded = catalog.load_permission_catalog()
+    assert loaded.source_status == "permission_intel_v1_empty"
+    assert loaded.guard_strength("android.permission.INTERNET") == "unknown"
+
+
+def test_report_roundtrip_preserves_catalog_source_and_legacy_defaults() -> None:
+    from scytaledroid.StaticAnalysis.core.models import PermissionSummary, StaticAnalysisReport
+
+    report = StaticAnalysisReport(
+        file_path="sample.apk",
+        relative_path=None,
+        file_name="sample.apk",
+        file_size=0,
+        hashes={},
+        permissions=PermissionSummary(
+            catalog_source_status="permission_intel_v1_unavailable", catalog_version="0"
+        ),
+    )
+    payload = report.to_dict()
+    restored = StaticAnalysisReport.from_dict(payload)
+    assert restored.permissions.catalog_source_status == "permission_intel_v1_unavailable"
+    assert restored.permissions.catalog_version == "0"
+    payload["permissions"].pop("catalog_source_status")
+    payload["permissions"].pop("catalog_version")
+    legacy = StaticAnalysisReport.from_dict(payload)
+    assert legacy.permissions.catalog_source_status == "unspecified"
+    assert legacy.permissions.catalog_version == "0"

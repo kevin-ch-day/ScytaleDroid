@@ -52,20 +52,17 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
 - **Wrong catalog name** (DSN points at another database): **ERROR** in **paper-grade** mode; **EXPERIMENTAL** in non–paper-grade mode (early exit so mispointed DSN is not confused with “Intel tables missing on the right catalog”).
 - **Missing / unreachable Intel** downgrades **governance** (paper-grade expectations) but **must not** crash core matrix/vnext persistence.
 - **Analysis catalog:** static detectors, matrix guard-strength, and permission
-  profiles prefer the accepted Permission Intel v1 projection when the Intel DSN
-  is reachable. Names that exist only in the AOSP/OEM dictionaries **and** carry
-  a non-empty protection level are merged in (v1 wins on overlap). YAML remains
-  the offline fallback. Missing interpretation views are a **WARN**, not a
-  paper-grade failure. Dictionary rows with NULL protection (for example some
-  deprecated AdServices constants) are not promoted into the analysis catalog.
-  A v1 projection row whose current identity is missing, unaccepted or retired,
-  or whose source provenance is not `PRESENT`, retains an explicit unknown
-  protection state instead of promoting its protection expression. This check
-  does not establish source completeness or resolve declaration conflicts.
-  Deployed database-catalog lookups use exact permission spelling; case variants
-  remain separate and legacy dictionary variants do not supplement a v1 name.
-  The standalone legacy/YAML catalog retains its existing case-insensitive
-  default, and is not an authoritative substitute for the v1 catalog.
+  profiles use the accepted Permission Intel v1 projection. Legacy AOSP/OEM
+  dictionaries do not supplement it. A configured but unavailable or empty v1
+  projection leaves protection unknown, even if offline YAML was opted in.
+  When Intel is not configured, `SCYTALEDROID_PERMISSION_OFFLINE_YAML=1`
+  explicitly enables non-authoritative YAML. Without that opt-in, protection
+  remains unknown. Catalog source status and version are recorded in the result.
+  A v1 row whose identity is missing, unaccepted or retired, or whose source
+  provenance is not `PRESENT`, retains an explicit unknown protection state.
+  This check does not establish source completeness or resolve declaration
+  conflicts. Analysis catalog lookups use exact permission spelling.
+  Missing interpretation views are a **WARN**, not a paper-grade failure.
 
 ## Persistence audit JSON (historical runs)
 

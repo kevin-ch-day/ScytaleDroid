@@ -63,6 +63,8 @@ class PermissionSummary:
     protection_levels: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     custom_definitions: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     catalog_snapshot: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
+    catalog_source_status: str = "unspecified"
+    catalog_version: str = "0"
     occurrence_evidence: tuple[Mapping[str, object], ...] = ()
     occurrence_evidence_product: Mapping[str, object] = field(default_factory=dict)
 
@@ -80,6 +82,8 @@ class PermissionSummary:
             "catalog_snapshot": {
                 str(name): dict(metadata) for name, metadata in self.catalog_snapshot.items()
             },
+            "catalog_source_status": self.catalog_source_status,
+            "catalog_version": self.catalog_version,
             "occurrence_evidence": [dict(record) for record in self.occurrence_evidence],
             "occurrence_evidence_product": dict(self.occurrence_evidence_product),
         }
@@ -198,6 +202,10 @@ class StaticAnalysisReport:
                 }
                 if isinstance(catalog_snapshot_payload, Mapping)
                 else {},
+                "catalog_source_status": str(
+                    permissions_payload.get("catalog_source_status") or "unspecified"
+                ),
+                "catalog_version": str(permissions_payload.get("catalog_version") or "0"),
                 "occurrence_evidence": tuple(
                     dict(record)
                     for record in occurrence_evidence_payload
