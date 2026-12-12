@@ -215,3 +215,9 @@ def test_v1_interpretation_rejects_duplicates_and_unsupported_contract(monkeypat
     monkeypatch.setattr(permission_intel, "run_sql", unsupported)
     with pytest.raises(RuntimeError, match="interpretation contract"):
         permission_intel.fetch_v1_permission_rows(["android.permission.INTERNET"])
+
+
+@pytest.mark.parametrize("name", [" perm.test", "perm.test ", 123, True])
+def test_legacy_intake_never_manufactures_a_permission_spelling(name):
+    with pytest.raises(permission_intel.PermissionIntelSubmissionError, match="permission_string"):
+        permission_intel.validate_unknown_submission({"permission_string": name, "triage_status": "new"})

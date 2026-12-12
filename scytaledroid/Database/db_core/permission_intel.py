@@ -117,7 +117,11 @@ def _required_text(payload: Mapping[str, Any], key: str) -> str:
 def validate_unknown_submission(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize one unknown-ledger submission and reject vocabulary drift."""
     normalized = dict(payload)
-    normalized["permission_string"] = _required_text(payload, "permission_string")
+    name = payload.get("permission_string")
+    if not isinstance(name, str) or not name.strip():
+        raise PermissionIntelSubmissionError("permission_string must be non-blank text")
+    if name != name.strip():
+        raise PermissionIntelSubmissionError("permission_string must retain exact spelling without padding")
     status = _required_text(payload, "triage_status").lower()
     if status not in _TRIAGE_STATUSES:
         raise PermissionIntelSubmissionError(f"unsupported triage_status: {status}")

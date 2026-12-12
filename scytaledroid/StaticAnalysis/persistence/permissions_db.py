@@ -12,7 +12,9 @@ def permission_intel_mutation_authorized(explicit: bool | None = None) -> bool:
     """Ordinary static analysis is Permission Intel read-only unless explicitly opted in."""
 
     if explicit is not None:
-        return bool(explicit)
+        if not isinstance(explicit, bool):
+            raise TypeError("explicit PI mutation authorization must be boolean")
+        return explicit
     value = str(os.environ.get("SCYTALEDROID_PERMISSION_INTEL_MUTATION_AUTHORIZED") or "").strip().lower()
     return value in {"1", "true", "yes", "on"}
 
@@ -72,6 +74,8 @@ def persist_declared_permissions(
     - OEM/custom: non-framework permissions in requests or exact definitions.
     - Unknown: malformed/odd permissions (no namespace dot) observed in uses.
     """
+    mutation_authorized = permission_intel_mutation_authorized(database_mutation_authorized)
+
     # Permission Intel string identities are case-insensitive. Collapse case
     # variants before writing so one manifest cannot increment the same ledger
     # row twice. Definition spelling wins over request spelling because the
@@ -118,7 +122,6 @@ def persist_declared_permissions(
     aosp_lower = {key.lower(): value for key, value in aosp_entries.items()}
 
     counts = {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0}
-    mutation_authorized = permission_intel_mutation_authorized(database_mutation_authorized)
     for name in declared_names:
         if not isinstance(name, str) or not name.strip():
             continue

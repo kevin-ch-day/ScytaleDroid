@@ -373,3 +373,22 @@ def test_unavailable_classification_is_visible(capsys) -> None:
     output = capsys.readouterr().out
     assert "classification unavailable" in output
     assert "unavailable=2" in output
+
+
+@pytest.mark.parametrize("value", ["false", "0", 1])
+def test_explicit_intake_authorization_requires_a_boolean(monkeypatch, value):
+    monkeypatch.setenv("SCYTALEDROID_PERMISSION_INTEL_MUTATION_AUTHORIZED", "1")
+    with pytest.raises(TypeError, match="must be boolean"):
+        permissions_db.permission_intel_mutation_authorized(value)
+
+
+def test_invalid_authorization_fails_before_catalog_access(monkeypatch) -> None:
+    monkeypatch.setattr(
+        permission_dicts_db, "fetch_aosp_entries", lambda *_a, **_k: pytest.fail("catalog read")
+    )
+    with pytest.raises(TypeError, match="must be boolean"):
+        permissions_db.persist_declared_permissions(
+            package_name="synthetic.package", version_name=None, version_code=None,
+            sha256=None, artifact_label=None, declared=("synthetic.permission.Name",),
+            database_mutation_authorized="false",
+        )
