@@ -12,7 +12,7 @@ import pytest
 from scytaledroid.StaticAnalysis.cli.persistence.permission_matrix import persist_permission_matrix
 
 
-@pytest.mark.parametrize("profiles", [{"synthetic.permission.EXAMPLE": {}}, {}, None])
+@pytest.mark.parametrize("profiles", [{"synthetic.permission.EXAMPLE": {}}, {}])
 def test_permission_matrix_fails_when_table_missing(monkeypatch, profiles) -> None:
     monkeypatch.setattr(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
@@ -33,6 +33,44 @@ def test_permission_matrix_fails_when_table_missing(monkeypatch, profiles) -> No
             permission_profiles=profiles,
         )
     assert not replaced
+
+
+def test_unavailable_profile_does_not_clear_existing_matrix(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
+        lambda: pytest.fail("unavailable profile must not access matrix"),
+    )
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
+        lambda *args, **kwargs: pytest.fail("unavailable profile must not replace matrix"),
+    )
+    persist_permission_matrix(
+        static_run_id=42, package_name="synthetic.package", apk_id=None, permission_profiles=None
+    )
+
+
+def test_explicit_empty_profile_clears_matrix(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
+        lambda: True,
+    )
+    calls = []
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
+        lambda run_id, rows: calls.append((run_id, rows)),
+    )
+    persist_permission_matrix(
+        static_run_id=42, package_name="synthetic.package", apk_id=None, permission_profiles={}
+    )
+    assert calls == [(42, ())]
 
 
 def test_permission_matrix_skips_case_colliding_keys(monkeypatch) -> None:

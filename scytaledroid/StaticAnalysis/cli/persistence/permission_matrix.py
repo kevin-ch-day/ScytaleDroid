@@ -62,7 +62,7 @@ def persist_permission_matrix(
     """
 
     require_canonical_schema()
-    if static_run_id is None:
+    if static_run_id is None or permission_profiles is None:
         return
     if not matrix_db.ensure_table():
         raise RuntimeError(

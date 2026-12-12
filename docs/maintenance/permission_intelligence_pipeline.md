@@ -34,7 +34,7 @@ This note frames how ScytaleDroid separates **run evidence** (core DB) from **di
 ## Persistence errors (matrix vs vnext)
 
 Both stages run inside the same DB transaction. **`permission_matrix.write`** failures must **abort** the transaction (same as **`permission_risk.write`**), so operators do not end up with **vnext rows without matrix rows** because matrix errors were swallowed. Historical sessions may still show that skew from older behavior.
-An unavailable matrix table raises a persistence error even when the observed permission set is empty; schema absence is not a valid zero-row result.
+An unavailable matrix table raises a persistence error when a profile is available, even when the observed permission set is empty; schema absence is not a valid zero-row result. An unavailable profile (`None`) leaves existing matrix rows unchanged, while an explicit empty profile replaces them with an empty set.
 
 ## `apk_id` on `static_permission_matrix`
 
