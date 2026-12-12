@@ -62,6 +62,10 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   or whose source provenance is not `PRESENT`, retains an explicit unknown
   protection state instead of promoting its protection expression. This check
   does not establish source completeness or resolve declaration conflicts.
+  Deployed database-catalog lookups use exact permission spelling; case variants
+  remain separate and legacy dictionary variants do not supplement a v1 name.
+  The standalone legacy/YAML catalog retains its existing case-insensitive
+  default, and is not an authoritative substitute for the v1 catalog.
 
 ## Persistence audit JSON (historical runs)
 

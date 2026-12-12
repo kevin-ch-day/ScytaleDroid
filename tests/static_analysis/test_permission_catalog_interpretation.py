@@ -341,3 +341,25 @@ def test_v1_missing_identity_or_provenance_never_promotes_protection() -> None:
         {**base, "identity_status": "ACCEPTED", "source_provenance_status": "PRESENT"}
     )
     assert accepted is not None and accepted.guard_strength() == "dangerous"
+
+
+def test_deployed_catalog_keeps_case_distinct_and_does_not_trim(monkeypatch) -> None:
+    upper = "synthetic.permission.Name"
+    lower = "synthetic.permission.name"
+    _stub_permission_intel_reads(
+        monkeypatch,
+        v1_rows=[
+            {"canonical_permission": upper, "compatibility_protection_expression": "dangerous"},
+            {"canonical_permission": lower, "compatibility_protection_expression": "signature"},
+        ],
+        aosp_rows=[("synthetic.permission.NAME", "normal", 1, None)],
+        oem_rows=[],
+    )
+    catalog.load_permission_catalog.cache_clear()
+    loaded = catalog.load_permission_catalog()
+    assert loaded.guard_strength(upper) == "dangerous"
+    assert loaded.guard_strength(lower) == "signature"
+    assert loaded.describe("synthetic.permission.NAME") is None
+    assert loaded.describe(" " + upper) is None
+    assert catalog.classify_permission(" " + upper, catalog=loaded) == ("unknown", ())
+    assert loaded.merge_protection_levels([" " + upper]) == {}

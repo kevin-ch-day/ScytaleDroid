@@ -152,12 +152,12 @@ class PermissionCatalog:
 
         merged: dict[str, tuple[str, ...]] = {}
         for name, levels in (existing or {}).items():
-            key = str(name or "").strip()
+            key = str(name or "")
             tokens = tuple(str(token).strip().lower() for token in levels if token)
             if key and tokens:
                 merged[key] = tokens
         for name in names:
-            key = str(name or "").strip()
+            key = str(name or "")
             if not key or key in merged:
                 continue
             descriptor = self.describe(key)
@@ -208,7 +208,7 @@ def _canonical_permission_group(value: object) -> str | None:
 
 
 def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor | None:
-    name = str(row.get("canonical_permission") or "").strip()
+    name = str(row.get("canonical_permission") or "")
     if not name:
         return None
     protection_state = str(row.get("protection_state") or "UNSPECIFIED")
@@ -265,7 +265,7 @@ def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str]:
     present: set[str] = set()
 
     def _add(descriptor: PermissionDescriptor) -> None:
-        key = descriptor.name.casefold()
+        key = descriptor.name
         if not key or key in present:
             return
         present.add(key)
@@ -281,13 +281,16 @@ def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str]:
     except Exception:
         pass
 
+    # A legacy case variant of a v1 name is not evidence for the v1 identity.
+    v1_names_folded = {name.casefold() for name in entries}
+
     try:
         for row in intel_q.fetch_aosp_permission_catalog_rows() or []:
             if not row:
                 continue
-            name = str(row[0] or "").strip()
+            name = str(row[0] or "")
             protection = str(row[1] or "").strip()
-            if not name or not protection:
+            if not name or not protection or (name not in entries and name.casefold() in v1_names_folded):
                 continue
             _add(
                 PermissionDescriptor(
@@ -305,9 +308,9 @@ def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str]:
         for row in intel_q.fetch_oem_permission_catalog_rows() or []:
             if not row:
                 continue
-            name = str(row[0] or "").strip()
+            name = str(row[0] or "")
             protection = str(row[1] or "").strip()
-            if not name or not protection:
+            if not name or not protection or (name not in entries and name.casefold() in v1_names_folded):
                 continue
             _add(
                 PermissionDescriptor(
@@ -372,7 +375,7 @@ def load_permission_catalog() -> PermissionCatalog:
 
     db_entries, db_version = _load_db_catalog()
     if db_entries:
-        return PermissionCatalog(entries=db_entries, version=db_version)
+        return PermissionCatalog(entries=db_entries, version=db_version, case_sensitive=True)
     for path in _default_catalog_paths():
         try:
             origin = path.stem
@@ -448,7 +451,7 @@ def classify_permission(
     if not name:
         return "none", tuple()
 
-    lookup_name = name.strip()
+    lookup_name = name
     manifest_tokens: Sequence[str] = ()
     if manifest_levels and lookup_name in manifest_levels:
         manifest_tokens = tuple(token.lower() for token in manifest_levels[lookup_name] if token)
