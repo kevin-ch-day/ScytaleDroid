@@ -212,6 +212,20 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
     if not name:
         return None
     protection_state = str(row.get("protection_state") or "UNSPECIFIED")
+    declaration_state = str(row.get("declaration_state") or row.get("lifecycle") or "UNSPECIFIED")
+    applicability_state = str(row.get("applicability_state") or "UNSPECIFIED")
+    identity_status = row.get("identity_status")
+    if identity_status is None:
+        declaration_state = "CURRENT_IDENTITY_JOIN_MISSING"
+        applicability_state = "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"
+        protection_state = "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"
+    elif identity_status != "ACCEPTED":
+        declaration_state = "HISTORICAL_DECLARATION_ONLY" if identity_status == "RETIRED" else "CURRENT_IDENTITY_NOT_ACCEPTED"
+        applicability_state = "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"
+        protection_state = "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"
+    elif row.get("source_provenance_status") != "PRESENT":
+        applicability_state = "UNKNOWN_SOURCE_PROVENANCE_MISSING"
+        protection_state = "UNKNOWN_SOURCE_PROVENANCE_MISSING"
     protection_expr = row.get("compatibility_protection_expression") or row.get("protection_base")
     tokens = (
         tuple()
@@ -228,10 +242,8 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
         source="permission_intel_v1",
         added_api=_coerce_int(row.get("accepted_platform_release")),
         deprecated_api=None,
-        declaration_state=str(
-            row.get("declaration_state") or row.get("lifecycle") or "UNSPECIFIED"
-        ),
-        applicability_state=str(row.get("applicability_state") or "UNSPECIFIED"),
+        declaration_state=declaration_state,
+        applicability_state=applicability_state,
         protection_state=protection_state,
         permission_group=group,
         background_permission=background,

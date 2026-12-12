@@ -58,6 +58,10 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   the offline fallback. Missing interpretation views are a **WARN**, not a
   paper-grade failure. Dictionary rows with NULL protection (for example some
   deprecated AdServices constants) are not promoted into the analysis catalog.
+  A v1 projection row whose current identity is missing, unaccepted or retired,
+  or whose source provenance is not `PRESENT`, retains an explicit unknown
+  protection state instead of promoting its protection expression. This check
+  does not establish source completeness or resolve declaration conflicts.
 
 ## Persistence audit JSON (historical runs)
 

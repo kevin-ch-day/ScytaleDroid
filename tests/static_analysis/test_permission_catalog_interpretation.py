@@ -36,7 +36,11 @@ def _stub_permission_intel_reads(monkeypatch, *, v1_rows=None, aosp_rows=None, o
 
     monkeypatch.setattr(permission_intel, "is_permission_intel_configured", lambda: True)
     if v1_rows is not None:
-        monkeypatch.setattr(permission_intel, "fetch_v1_permission_catalog_rows", lambda: v1_rows)
+        accepted_rows = [
+            {"identity_status": "ACCEPTED", "source_provenance_status": "PRESENT", **row}
+            for row in v1_rows
+        ]
+        monkeypatch.setattr(permission_intel, "fetch_v1_permission_catalog_rows", lambda: accepted_rows)
     if aosp_rows is not None:
         monkeypatch.setattr(permission_intel, "fetch_aosp_permission_catalog_rows", lambda: aosp_rows)
     if oem_rows is not None:
@@ -313,3 +317,27 @@ def test_candidate_shadow_mode_rejects_unknown_values(monkeypatch) -> None:
         assert "COMPARE_ONLY" in str(exc)
     else:
         raise AssertionError("unknown shadow mode must fail closed")
+
+
+def test_v1_missing_identity_or_provenance_never_promotes_protection() -> None:
+    base = {"canonical_permission": "synthetic.permission.TEST",
+            "compatibility_protection_expression": "dangerous"}
+    cases = [
+        ({}, "UNKNOWN_CURRENT_IDENTITY_JOIN_MISSING"),
+        ({"identity_status": "CANDIDATE", "source_provenance_status": "PRESENT"},
+         "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"),
+        ({"identity_status": "RETIRED", "source_provenance_status": "PRESENT"},
+         "UNKNOWN_CURRENT_IDENTITY_NOT_ACCEPTED"),
+        ({"identity_status": "ACCEPTED"}, "UNKNOWN_SOURCE_PROVENANCE_MISSING"),
+        ({"identity_status": "ACCEPTED", "source_provenance_status": "UNAVAILABLE"},
+         "UNKNOWN_SOURCE_PROVENANCE_MISSING"),
+    ]
+    for evidence, expected_state in cases:
+        result = catalog._descriptor_from_v1_row({**base, **evidence})
+        assert result is not None
+        assert result.protection == () and result.guard_strength() == "unknown"
+        assert result.protection_state == expected_state
+    accepted = catalog._descriptor_from_v1_row(
+        {**base, "identity_status": "ACCEPTED", "source_provenance_status": "PRESENT"}
+    )
+    assert accepted is not None and accepted.guard_strength() == "dangerous"
