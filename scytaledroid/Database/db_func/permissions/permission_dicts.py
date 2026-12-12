@@ -25,6 +25,8 @@ def _utc_now() -> str:
 def fetch_aosp_entries(
     values: Iterable[str], *, case_insensitive: bool = False
 ) -> dict[str, Mapping[str, object]]:
+    if case_insensitive:
+        raise ValueError("AOSP permission lookup requires exact spelling")
     items = [v for v in set(values) if isinstance(v, str) and v]
     if not items:
         return {}
@@ -37,7 +39,7 @@ def fetch_aosp_entries(
         ):
             continue
         row = decision.source_row
-        constant_value = str(decision.canonical_permission or "").strip()
+        constant_value = decision.canonical_permission
         if not constant_value:
             continue
         out[constant_value] = {

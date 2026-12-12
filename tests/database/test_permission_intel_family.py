@@ -133,30 +133,6 @@ def test_permission_intel_fetch_aosp_permission_catalog_rows(monkeypatch):
     # Historical invalid-token rows remain stored but are not current permission truth.
 
 
-def test_permission_intel_fetch_aosp_permission_dict_rows_case_insensitive(monkeypatch):
-    captured: dict[str, object] = {}
-
-    def _fake_run_sql(query, params=None, **kwargs):
-        captured["query"] = query
-        captured["params"] = params
-        return [("android.permission.CAMERA", "CAMERA", "dangerous", 0, 0, 0, 0, 1, None)]
-
-    monkeypatch.setattr(permission_intel, "run_sql", _fake_run_sql)
-
-    rows = permission_intel.fetch_aosp_permission_dict_rows(
-        ["ANDROID.PERMISSION.CAMERA"],
-        case_insensitive=True,
-    )
-
-    assert "LOWER(constant_value)" not in str(captured["query"])
-    assert "constant_value_norm IN" in str(captured["query"])
-    assert "lifecycle_status IS NULL OR lifecycle_status <> 'invalid_token'" in str(
-        captured["query"]
-    )
-    assert captured["params"] == ("android.permission.camera",)
-    assert rows[0][0] == "android.permission.CAMERA"
-
-
 def test_current_interpretation_uses_deployed_evidence_surfaces(monkeypatch):
     captured: dict[str, object] = {}
 
@@ -417,3 +393,14 @@ def test_exact_legacy_dictionary_lookup_uses_byte_comparison(monkeypatch, lookup
 
     monkeypatch.setattr(permission_intel, "run_sql", read)
     assert lookup(names) == []
+
+
+def test_case_insensitive_legacy_lookup_refuses_before_query(monkeypatch):
+    from scytaledroid.Database.db_func.permissions import permission_dicts
+
+    monkeypatch.setattr(permission_intel, "run_sql", lambda *_a, **_k: pytest.fail("query"))
+    monkeypatch.setattr(permission_dicts, "fetch_current_interpretations", lambda *_a: pytest.fail("query"))
+    with pytest.raises(ValueError, match="exact spelling"):
+        permission_intel.fetch_aosp_permission_dict_rows(["synthetic.Name"], case_insensitive=True)
+    with pytest.raises(ValueError, match="exact spelling"):
+        permission_dicts.fetch_aosp_entries(["synthetic.Name"], case_insensitive=True)

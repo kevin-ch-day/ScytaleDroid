@@ -37,6 +37,10 @@ dictionary access or writes. Exact duplicate requests and definitions may still
 share one legacy row. This legacy surface does not establish source-aware
 occurrence identity.
 
+The legacy AOSP lookup APIs require exact spelling. Requests for their former
+case-insensitive mode now fail before a query; callers must retain the observed
+name and handle an exact miss rather than treating a case variant as identity.
+
 The current intake tables are:
 
 - `android_permission_dict_unknown`

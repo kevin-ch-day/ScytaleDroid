@@ -695,28 +695,14 @@ def fetch_aosp_permission_dict_rows(
     *,
     case_insensitive: bool = False,
 ) -> list[tuple[object, ...]]:
+    if case_insensitive:
+        raise ValueError("AOSP permission lookup requires exact spelling")
     items = tuple(v for v in values if isinstance(v, str) and v)
     if not items:
         return []
     placeholders = ",".join(["%s"] * len(items))
-    if case_insensitive:
-        sql = f"""
-        SELECT constant_value,
-               name,
-               protection_level,
-               hard_restricted,
-               soft_restricted,
-               not_for_third_party_apps,
-               is_deprecated,
-               added_in_api_level,
-               deprecated_in_api_level
-        FROM android_permission_dict_aosp
-        WHERE constant_value_norm IN ({placeholders})
-          AND {_AOSP_ACTIVE_LIFECYCLE_SQL}
-        """
-        params: ParamsType = tuple(v.lower() for v in items)
-    else:
-        sql = f"""
+    rows = run_sql(
+        f"""
         SELECT constant_value,
                name,
                protection_level,
@@ -729,11 +715,8 @@ def fetch_aosp_permission_dict_rows(
         FROM android_permission_dict_aosp
         WHERE BINARY constant_value IN ({placeholders})
           AND {_AOSP_ACTIVE_LIFECYCLE_SQL}
-        """
-        params = items
-    rows = run_sql(
-        sql,
-        params,
+        """,
+        items,
         fetch="all",
         query_name="permission_intel.fetch_aosp_permission_dict_rows",
         read_only=True,
