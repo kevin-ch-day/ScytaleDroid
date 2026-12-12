@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from scytaledroid.StaticAnalysis.cli.persistence.stage_writers import (
     persist_metrics_and_sections_stage,
     persist_permission_and_storage_stage,
@@ -77,6 +78,28 @@ def test_persist_permission_and_storage_stage_passes_apk_id_from_metadata() -> N
         safe_int=lambda value: int(value) if value is not None else None,
     )
     assert calls["matrix"]["apk_id"] == 555
+
+
+def test_matrix_failure_prevents_risk_write() -> None:
+    stage = SimpleNamespace(
+        package_for_run="synthetic.package",
+        base_report=SimpleNamespace(detector_metrics={}),
+        session_stamp="session", scope_label="scope", metadata_map={},
+        metrics_bundle=None, baseline_payload={},
+    )
+    risk_calls = []
+    with pytest.raises(RuntimeError, match="permission_matrix.write"):
+        persist_permission_and_storage_stage(
+            run_id=1, static_run_id=42, stage_context=stage,
+            findings_context=SimpleNamespace(control_summary=None, total_findings=0, control_entry_count=0),
+            raise_db_error=lambda stage_name, message: (_ for _ in ()).throw(RuntimeError(f"{stage_name}:{message}")),
+            persist_masvs_controls=lambda *_args: None,
+            persist_storage_surface_data=lambda *_args: None,
+            persist_permission_matrix=lambda **_params: (_ for _ in ()).throw(RuntimeError("matrix missing")),
+            persist_permission_risk=lambda **params: risk_calls.append(params),
+            safe_int=lambda _: None,
+        )
+    assert not risk_calls
 
 
 def test_persist_metrics_and_sections_stage_writes_static_sections_only() -> None:

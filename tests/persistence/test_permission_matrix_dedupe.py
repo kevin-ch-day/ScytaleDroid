@@ -12,11 +12,8 @@ import pytest
 from scytaledroid.StaticAnalysis.cli.persistence.permission_matrix import persist_permission_matrix
 
 
-def test_permission_matrix_logs_when_table_missing_but_profiles_present(
-    monkeypatch, caplog
-) -> None:
-    import logging
-
+@pytest.mark.parametrize("profiles", [{"synthetic.permission.EXAMPLE": {}}, {}, None])
+def test_permission_matrix_fails_when_table_missing(monkeypatch, profiles) -> None:
     monkeypatch.setattr(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
         lambda: False,
@@ -25,21 +22,17 @@ def test_permission_matrix_logs_when_table_missing_but_profiles_present(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
         lambda: None,
     )
-    replaced: dict[str, object] = {}
+    replaced = []
     monkeypatch.setattr(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda *a, **k: replaced.setdefault("called", True),
+        lambda *args, **kwargs: replaced.append(True),
     )
-
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(RuntimeError, match="table missing or unreachable"):
         persist_permission_matrix(
-            static_run_id=42,
-            package_name="com.example.app",
-            apk_id=None,
-            permission_profiles={"android.permission.CAMERA": {"is_runtime_dangerous": True}},
+            static_run_id=42, package_name="synthetic.package", apk_id=None,
+            permission_profiles=profiles,
         )
-    assert "matrix rows not persisted" in caplog.text
-    assert "called" not in replaced
+    assert not replaced
 
 
 def test_permission_matrix_skips_case_colliding_keys(monkeypatch) -> None:

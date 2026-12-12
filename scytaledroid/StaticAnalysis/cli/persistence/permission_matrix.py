@@ -65,14 +65,11 @@ def persist_permission_matrix(
     if static_run_id is None:
         return
     if not matrix_db.ensure_table():
-        if permission_profiles:
-            log.warning(
-                "static_permission_matrix table missing or unreachable; matrix rows not persisted "
-                f"(package={package_name} static_run_id={static_run_id}). "
-                "Permission risk / vnext may still persist — expect matrix↔vnext skew until schema is fixed.",
-                category="static_analysis",
-            )
-        return
+        raise RuntimeError(
+            "static_permission_matrix table missing or unreachable; "
+            f"permission evidence not persisted (package={package_name} "
+            f"static_run_id={static_run_id})"
+        )
 
     if not permission_profiles:
         matrix_db.replace_for_run(int(static_run_id), ())
