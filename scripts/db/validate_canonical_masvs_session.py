@@ -15,7 +15,7 @@ Requires ``SCYTALEDROID_DB_*``. Run from repo root::
   PYTHONPATH=. python scripts/db/validate_canonical_masvs_session.py --session 20260502-rda-full
 
 Exit codes: 0 OK, 1 DB/compare error (including missing VIEWs — remediation printed to stderr), 2 usage.
-Missing ``v_static_masvs_matrix_v1``: ``PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py recreate --confirm``
+Missing ``v_static_masvs_matrix_v1``: ``PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py recreate --apply --confirm-target SCHEMA_NAME --confirm``
 """
 
 from __future__ import annotations

@@ -17,6 +17,7 @@ Layers (recreate):
   manifest   — views derivable from ``ordered_schema_statements()`` only
   web        — web-consumer extension chain only (legacy)
 
+Recreation defaults to dry-run. Applying requires an exact target confirmation.
 Destructive operations require ``--confirm``. Non-empty ``v_*``/``vw_*`` BASE TABLE
 drops require ``--allow-drop-nonempty-tables`` in addition to ``--confirm``.
 
@@ -29,6 +30,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -56,7 +58,10 @@ def _connect():
 
     cfg = db_config.DB_CONFIG
     engine = str(cfg.get("engine", "")).lower()
-    host = cfg.get("host") or os.environ.get("SCYTALEDROID_DB_HOST", "localhost")
+    raw_url = (os.environ.get("SCYTALEDROID_DB_URL") or "").strip()
+    host = urlparse(raw_url).hostname if raw_url else (os.environ.get("SCYTALEDROID_DB_HOST") or "").strip()
+    if not host:
+        raise ValueError("explicit database host required")
     port = int(cfg.get("port") or os.environ.get("SCYTALEDROID_DB_PORT", "3306"))
     user = (
         str(cfg.get("user") or "")
@@ -441,7 +446,10 @@ def main() -> int:
             "defined in the manifest; use recreate --dry-run --layer manifest to list DDL order."
         ),
     )
-    r.add_argument("--dry-run", action="store_true", help="Print DDL labels only.")
+    mode = r.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Print DDL labels only (default).")
+    mode.add_argument("--apply", action="store_true", help="Apply after target confirmation.")
+    r.add_argument("--confirm-target", help="Exact database schema to authorize with --apply.")
     r.add_argument(
         "--apply-safe-alters",
         action="store_true",
@@ -472,9 +480,21 @@ def main() -> int:
     if args.cmd == "counts":
         return cmd_counts()
     if args.cmd == "recreate":
+        if args.apply:
+            if not args.confirm_target:
+                ap.error("recreate --apply requires --confirm-target")
+            target = str(
+                db_config.DB_CONFIG.get("database")
+                or os.environ.get("SCYTALEDROID_DB_NAME")
+                or os.environ.get("MYSQL_DATABASE")
+                or ""
+            ).strip()
+            if not target or args.confirm_target != target:
+                sys.stderr.write("--confirm-target must equal the configured database schema\n")
+                return 2
         return cmd_recreate(
             layer=args.layer,
-            dry_run=args.dry_run,
+            dry_run=not args.apply,
             apply_safe_alters=args.apply_safe_alters,
             drop_conflicting_tables=args.drop_conflicting_tables,
             allow_drop_nonempty=args.allow_drop_nonempty,

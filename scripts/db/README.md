@@ -55,12 +55,12 @@ PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py counts
    Optionally: `mariadb … < scripts/db/check_schema_posture.sql`
 3. **Semantic smoke** (empty-dashboard detector): `PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py semantic`
 4. **Dry-run view order**: `PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py recreate --dry-run [--layer full|manifest|web]`
-5. **Safe alters**: add nullable columns if missing (`--apply-safe-alters` on recreate).
+5. **Apply only after target review**: recreation defaults to a dry run. Applying requires `--apply --confirm-target SCHEMA_NAME` and an explicit database host. Safe alters additionally require `--apply-safe-alters`.
 6. **Drop stubs** only after review: any conflicting `BASE TABLE` whose name matches **`^v_.*` / `^vw_.*`** (`--drop-conflicting-tables --confirm`). Non-empty stubs need **`--allow-drop-nonempty-tables --confirm`**.
 7. **Recreate views**: default **`full`** (bootstrap manifest chain + supplementary + web extensions). Narrow with **`--layer manifest`** (DDL from `ordered_schema_statements()` only) or **`--layer web`** (web-consumer extensions only):
 
    ```bash
-   PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py recreate \
+   PYTHONPATH=. python scripts/db/recreate_web_consumer_views.py recreate --apply --confirm-target SCHEMA_NAME \
      --layer full \
      --apply-safe-alters --drop-conflicting-tables --confirm
    ```
