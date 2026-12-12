@@ -55,6 +55,8 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   profiles use the accepted Permission Intel v1 projection. Legacy AOSP/OEM
   dictionaries do not supplement it. A configured but unavailable or empty v1
   projection leaves protection unknown, even if offline YAML was opted in.
+  An invalid catalog identity makes the v1 catalog unavailable for that load;
+  it is not coerced into a permission name or silently dropped.
   When Intel is not configured, `SCYTALEDROID_PERMISSION_OFFLINE_YAML=1`
   explicitly enables non-authoritative YAML. Without that opt-in, protection
   remains unknown. Catalog source status and version are recorded in the result.

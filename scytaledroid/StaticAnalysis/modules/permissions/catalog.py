@@ -215,9 +215,15 @@ def _canonical_permission_group(value: object) -> str | None:
 
 
 def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor | None:
-    name = str(row.get("canonical_permission") or "")
-    if not name:
-        return None
+    name = row.get("canonical_permission")
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > 512
+        or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in name)
+    ):
+        raise ValueError("invalid v1 catalog identity")
+    name.encode("utf-8")
     protection_state = str(row.get("protection_state") or "UNSPECIFIED")
     declaration_state = str(row.get("declaration_state") or row.get("lifecycle") or "UNSPECIFIED")
     applicability_state = str(row.get("applicability_state") or "UNSPECIFIED")
@@ -287,7 +293,7 @@ def _load_db_catalog() -> tuple[Mapping[str, PermissionDescriptor], str, str]:
         entries: MutableMapping[str, PermissionDescriptor] = {}
         for row in rows:
             if not row:
-                continue
+                raise ValueError("invalid v1 catalog row")
             descriptor = _descriptor_from_v1_row(row)
             if descriptor is not None:
                 if descriptor.name in entries:

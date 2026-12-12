@@ -462,3 +462,19 @@ def test_v1_condition_or_conflict_does_not_promote_declared_protection() -> None
         assert item is not None
         assert item.guard_strength() == "unknown"
         assert item.declared_protection == ("dangerous",)
+
+
+def test_invalid_v1_identity_cannot_be_coerced_or_silently_omitted(monkeypatch) -> None:
+    for invalid in (123, True, b"synthetic", " synthetic.permission.NAME"):
+        _stub_permission_intel_reads(
+            monkeypatch,
+            v1_rows=[
+                {"canonical_permission": "synthetic.permission.GOOD", "compatibility_protection_expression": "dangerous"},
+                {"canonical_permission": invalid, "compatibility_protection_expression": "normal"},
+            ],
+        )
+        catalog.load_permission_catalog.cache_clear()
+        loaded = catalog.load_permission_catalog()
+        assert loaded.source_status == "permission_intel_v1_unavailable"
+        assert loaded.guard_strength("synthetic.permission.GOOD") == "unknown"
+        assert loaded.describe(str(invalid)) is None
