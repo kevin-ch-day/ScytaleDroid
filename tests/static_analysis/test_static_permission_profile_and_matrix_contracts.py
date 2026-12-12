@@ -459,3 +459,19 @@ def test_v1_unknown_profiles_do_not_inherit_bundled_protection(monkeypatch) -> N
     assert profiles[missed]["severity"] == 0
     assert not profiles[missed]["is_runtime_dangerous"]
     assert profiles[local]["protection"] == "signature"
+
+
+def test_framework_groups_do_not_promote_vendor_or_case_variant_names() -> None:
+    from scytaledroid.StaticAnalysis.modules.permissions.analysis.signals import (
+        compute_group_strengths,
+    )
+
+    names = [
+        ("vendor.example.permission.CAMERA", "uses-permission"),
+        (".".join(("android", "permission", "camera")), "uses-permission"),
+        (".".join(("vendor", "example", "android", "permission", "health", "READ_HEART_RATE")), "uses-permission"),
+    ]
+    groups, framework = compute_group_strengths(names, {name: "dangerous" for name, _ in names})
+    assert groups["CAM"] == 0
+    assert groups["SENS"] == 0
+    assert framework == set()

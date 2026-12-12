@@ -47,8 +47,11 @@ def compute_group_strengths(
             groups[key] = target
 
     for name, _tag in declared:
-        is_framework = name.startswith("android.")
-        short = name.split(".")[-1].upper()
+        if not name.startswith("android.permission."):
+            continue
+        namespace, short = name.rsplit(".", 1)
+        if namespace not in {"android.permission", "android.permission.health"}:
+            continue
         prot = str(protection_map.get(name) or "").lower()
         tokens = {
             part.strip()
@@ -56,11 +59,10 @@ def compute_group_strengths(
             if part.strip()
         }
         is_ds = bool(tokens & {"dangerous", "signature"})
-        if is_framework and is_ds:
+        if is_ds and short == short.upper():
             fw_ds.add(short)
 
-        lowered_name = str(name).lower()
-        if "android.permission.health." in lowered_name:
+        if namespace == "android.permission.health" and short == short.upper():
             _bump("SENS", True)
             fw_ds.add("HEALTH_CONNECT_DATA")
         for key, strong in iter_group_hits(short, is_ds=is_ds):
