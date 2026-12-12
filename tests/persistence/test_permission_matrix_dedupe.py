@@ -77,32 +77,15 @@ def test_explicit_empty_profile_clears_matrix(monkeypatch) -> None:
 
 
 
-def test_permission_matrix_fills_catalog_fields_when_profile_omits_them(monkeypatch) -> None:
+def test_permission_matrix_preserves_recorded_and_unknown_fields(monkeypatch) -> None:
     import json
 
+    from scytaledroid.StaticAnalysis.modules import permissions
+
     captured: list[dict[str, object]] = []
-
-    class _Desc:
-        source = "permission_intel_v1"
-        protection = ("dangerous", "instant")
-        permission_group = "CAMERA"
-        background_permission = "android.permission.CAMERA"
-        authority_class = "AOSP_PUBLIC"
-        feature_dependency = "android.hardware.camera"
-
-        def guard_strength(self) -> str:
-            return "dangerous"
-
-    class _Catalog:
-        def describe(self, name: str):
-            if name == "android.permission.CAMERA":
-                return _Desc()
-            return None
-
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.load_permission_catalog",
-        lambda: _Catalog(),
-    )
+    monkeypatch.setattr(permissions, "load_permission_catalog", lambda: pytest.fail(
+        "persistence must not consult a later catalog"
+    ))
     monkeypatch.setattr(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
         lambda: True,
@@ -113,29 +96,27 @@ def test_permission_matrix_fills_catalog_fields_when_profile_omits_them(monkeypa
     )
     monkeypatch.setattr(
         "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda _rid, rows: captured.extend(list(rows)),
+        lambda _rid, rows: captured.extend(rows),
     )
     persist_permission_matrix(
-        static_run_id=11,
-        package_name="com.example.app",
-        apk_id=None,
-        permission_profiles={"android.permission.CAMERA": {"is_runtime_dangerous": True}},
+        static_run_id=11, package_name="synthetic.package", apk_id=None,
+        permission_profiles={
+            "synthetic.permission.Unknown": {"is_runtime_dangerous": False},
+            "synthetic.permission.Known": {
+                "source": "framework", "protection": "dangerous", "guard_strength": "dangerous",
+                "catalog_source": "permission_intel_v1", "protection_levels": ["dangerous"],
+            },
+        },
     )
-    assert len(captured) == 1
-    row = captured[0]
-    assert row["guard_strength"] == "dangerous"
-    assert row["protection"] == "dangerous|instant"
-    flags = json.loads(str(row["flags"]))
-    assert flags["catalog_source"] == "permission_intel_v1"
-    assert flags["protection_levels"] == ["dangerous", "instant"]
-    assert flags["permission_group"] == "CAMERA"
-    assert flags["background_permission"] == "android.permission.CAMERA"
-    assert flags["authority_class"] == "AOSP_PUBLIC"
-    assert flags["feature_dependency"] == "android.hardware.camera"
-
-
-
-
+    unknown, known = captured
+    assert unknown["protection"] is None
+    assert unknown["guard_strength"] is None
+    assert unknown["flags"] is None
+    assert known["protection"] == "dangerous"
+    assert known["guard_strength"] == "dangerous"
+    assert json.loads(str(known["flags"])) == {
+        "catalog_source": "permission_intel_v1", "protection_levels": ["dangerous"]
+    }
 
 
 def test_permission_matrix_replace_failure_propagates(monkeypatch) -> None:

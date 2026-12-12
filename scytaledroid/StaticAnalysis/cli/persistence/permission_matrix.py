@@ -17,32 +17,10 @@ import json
 from collections.abc import Mapping
 
 from scytaledroid.Database.db_func.static_analysis import static_permission_matrix as matrix_db
-from scytaledroid.StaticAnalysis.modules.permissions import load_permission_catalog
 from scytaledroid.Utils.LoggingUtils import logging_utils as log
 
 from .permission_identity import validated_permission_profiles
 from .utils import require_canonical_schema
-
-
-def _coerce_source(permission: str) -> str:
-    if permission.startswith("android."):
-        return "framework"
-    if permission.startswith("com.google.android.gms."):
-        return "play_services"
-    namespace = permission.split(".", 1)[0] if "." in permission else permission
-    return namespace or "custom"
-
-
-def _catalog_descriptor(permission: str, catalog=None):
-    try:
-        active = catalog if catalog is not None else load_permission_catalog()
-        return active.describe(permission)
-    except Exception as exc:  # pragma: no cover - defensive
-        log.debug(
-            f"Permission catalog lookup failed for {permission}: {exc}",
-            category="static_analysis",
-        )
-        return None
 
 
 def persist_permission_matrix(
@@ -74,25 +52,6 @@ def persist_permission_matrix(
         matrix_db.replace_for_run(int(static_run_id), ())
         return
 
-    catalog = None
-    catalog_unavailable = False
-
-    def _descriptor(permission: str):
-        nonlocal catalog, catalog_unavailable
-        if catalog_unavailable:
-            return None
-        if catalog is None:
-            try:
-                catalog = load_permission_catalog()
-            except Exception as exc:  # pragma: no cover - defensive
-                catalog_unavailable = True
-                log.debug(
-                    f"Permission catalog lookup failed for {permission}: {exc}",
-                    category="static_analysis",
-                )
-                return None
-        return _catalog_descriptor(permission, catalog)
-
     rows: list[dict[str, object]] = []
     for name, profile in validated:
         try:
@@ -117,35 +76,6 @@ def persist_permission_matrix(
             feature_dependency = (
                 profile.get("feature_dependency") if isinstance(profile, Mapping) else None
             )
-            descriptor = None
-            if (
-                guard_strength is None
-                or not catalog_source
-                or not protection_levels
-                or not protection
-                or not group
-                or not background_permission
-                or not authority_class
-                or not feature_dependency
-            ):
-                descriptor = _descriptor(raw_perm)
-            if guard_strength is None and descriptor is not None:
-                guard_strength = descriptor.guard_strength()
-            if not catalog_source and descriptor is not None:
-                catalog_source = descriptor.source
-            if not protection_levels and descriptor is not None and descriptor.protection:
-                protection_levels = list(descriptor.protection)
-            if not protection and descriptor is not None and descriptor.protection:
-                protection = "|".join(descriptor.protection)
-            if not group and descriptor is not None:
-                group = descriptor.permission_group
-            if not background_permission and descriptor is not None:
-                background_permission = descriptor.background_permission
-            if not authority_class and descriptor is not None:
-                authority_class = descriptor.authority_class
-            if not feature_dependency and descriptor is not None:
-                feature_dependency = descriptor.feature_dependency
-
             declared_in = profile.get("declared_in") if isinstance(profile, Mapping) else None
 
             extra_only: dict[str, object] = {}
@@ -179,7 +109,7 @@ def persist_permission_matrix(
                 "apk_id": apk_id,
                 "package_name": package_name,
                 "permission_name": raw_perm,
-                "source": profile.get("source") if isinstance(profile, Mapping) else _coerce_source(raw_perm),
+                "source": profile.get("source"),
                 "protection": protection,
                 "guard_strength": guard_strength,
                 "declared_in": declared_in,
