@@ -39,6 +39,11 @@ def test_default_noise_policy_is_cwd_independent(tmp_path, monkeypatch) -> None:
     assert load_noise_policy(DEFAULT_POLICY_ROOT).rules
 
 
+def test_default_analysis_version_fits_canonical_run_column() -> None:
+    # canonical/schema.py defines static_analysis_runs.analysis_version as VARCHAR(32).
+    assert len(DEFAULT_ANALYSIS_VERSION) <= 32
+
+
 def test_changed_static_method_uses_distinct_run_identity(monkeypatch) -> None:
     monkeypatch.delenv("SCYTALEDROID_PIPELINE_VERSION", raising=False)
     assert AnalysisConfig().analysis_version == DEFAULT_ANALYSIS_VERSION
