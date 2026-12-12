@@ -112,11 +112,11 @@ def _build_permission_profile(report, app_result) -> dict[str, object | None]:
         declared=None,
     )
     declared = [name for name, _tag in declared_pairs]
-    shorts_only = [
-        name.split(".")[-1].upper() for name in declared if isinstance(name, str) and name.startswith("android.")
+    framework_names = [
+        name for name in declared if isinstance(name, str) and name.startswith("android.")
     ]
     try:
-        protection_map = _perm_fetch_protections(shorts_only, target_sdk)
+        protection_map = _perm_fetch_protections(framework_names, target_sdk, report=report)
     except Exception:
         protection_map = {}
     try:

@@ -421,3 +421,31 @@ def test_report_roundtrip_preserves_catalog_source_and_legacy_defaults() -> None
     legacy = StaticAnalysisReport.from_dict(payload)
     assert legacy.permissions.catalog_source_status == "unspecified"
     assert legacy.permissions.catalog_version == "0"
+
+
+def test_summary_lookup_keeps_exact_names_and_recorded_unknown(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from scytaledroid.StaticAnalysis.modules.permissions import (
+        permission_protection_lookup as lookup,
+    )
+
+    upper = "synthetic.permission.Name"
+    lower = "synthetic.permission.name"
+    selected = catalog.PermissionCatalog(entries={
+        upper: catalog.PermissionDescriptor(upper, ("dangerous",)),
+        lower: catalog.PermissionDescriptor(lower, ("signature",)),
+    }, version="test", case_sensitive=True)
+    monkeypatch.setattr(lookup, "load_permission_catalog", lambda: selected)
+    assert lookup._fetch_protections([upper, lower, " " + upper], target_sdk=1) == {
+        upper: "dangerous", lower: "signature"
+    }
+    report = SimpleNamespace(detector_metrics={"permissions_profile": {"permission_profiles": {
+        upper: {"protection": "unknown"}, lower: {"protection": "normal"}
+    }}})
+    assert lookup._fetch_protections([upper, lower], report=report) == {
+        upper: None, lower: "normal"
+    }
+    assert lookup._fetch_protections([upper], report=SimpleNamespace(detector_metrics={})) == {
+        upper: None
+    }

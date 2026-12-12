@@ -49,7 +49,7 @@ def compute_group_strengths(
     for name, _tag in declared:
         is_framework = name.startswith("android.")
         short = name.split(".")[-1].upper()
-        prot = str(protection_map.get(short) or protection_map.get(name) or "").lower()
+        prot = str(protection_map.get(name) or "").lower()
         tokens = {
             part.strip()
             for part in prot.replace("|", " ").replace(",", " ").split()

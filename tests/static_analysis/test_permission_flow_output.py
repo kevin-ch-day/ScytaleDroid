@@ -325,12 +325,12 @@ def test_permission_profiles_and_metrics_prefer_manifest_extraction(monkeypatch)
     monkeypatch.setattr(
         analytics,
         "_perm_fetch_protections",
-        lambda shorts, target_sdk=None: {str(item): "dangerous" for item in shorts},
+        lambda shorts, target_sdk=None, **_kwargs: {str(item): "dangerous" for item in shorts},
     )
     monkeypatch.setattr(
         metrics_writer,
         "_prot_map",
-        lambda shorts, target_sdk=None: {str(item): "dangerous" for item in shorts},
+        lambda shorts, target_sdk=None, **_kwargs: {str(item): "dangerous" for item in shorts},
     )
 
     profile = analytics._build_permission_profile(report, type("_App", (), {"package_name": "com.example.app"})())

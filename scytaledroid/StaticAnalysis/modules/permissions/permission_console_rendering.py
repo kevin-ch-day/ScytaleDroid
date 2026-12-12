@@ -48,8 +48,8 @@ def print_permissions_block(
 
     # Protective annotations from framework table when available
     # Build short, uppercase keys for framework permissions
-    shorts_only = [n.split(".")[-1].upper() for n, _ in unique_declared if n.startswith("android.")]
-    protection_map = _fetch_protections(shorts_only, target_sdk=target_sdk_val)
+    framework_names = [n for n, _ in unique_declared if n.startswith("android.")]
+    protection_map = _fetch_protections(framework_names, target_sdk=target_sdk_val)
 
     android_perms: list[str] = []
     custom_perms: list[str] = []
@@ -58,7 +58,7 @@ def print_permissions_block(
         if name.startswith("android."):
             # Framework: show short, uppercase (strip android.permission.)
             short_key = name.split(".")[-1].upper()
-            prot = protection_map.get(short_key)
+            prot = protection_map.get(name)
             suffix = " (uses-permission-sdk-23)" if element_type == "uses-permission-sdk-23" else ""
             if prot:
                 tag = f" [{prot}]"
@@ -97,7 +97,7 @@ def print_permissions_block(
         f"custom_defined={len(defined)}"
     )
     # Risk breakdown (android only)
-    if shorts_only:
+    if framework_names:
         summary = ", ".join(
             f"{k}={v}" for k, v in (
                 ("dangerous", risk_counts.get("dangerous", 0)),
@@ -129,7 +129,7 @@ def _classify_permissions(
     for name, _tag in declared:
         is_framework = name.startswith("android.")
         short = name.split(".")[-1].upper()
-        prot = protection_map.get(short)
+        prot = protection_map.get(name)
         if is_framework:
             if prot in {"dangerous", "signature", "normal"}:
                 risk_counts[prot] = risk_counts.get(prot, 0) + 1
@@ -353,7 +353,7 @@ def _group_trigger_debug(
 
     for name, _tagtype in declared:
         short = name.split(".")[-1].upper()
-        prot = (protection_map.get(short) or "").lower()
+        prot = (protection_map.get(name) or "").lower()
         is_ds = prot in {"dangerous", "signature"}
 
         for key, strong in iter_group_hits(short, is_ds=is_ds):
@@ -384,8 +384,8 @@ def render_permission_postcard(
         _resolve_declared_permissions_and_sdk(report=report, sdk=sdk, declared=declared)
     )
     # Framework protections lookup
-    shorts_only = [n.split(".")[-1].upper() for n, _ in declared if n.startswith("android.")]
-    protection_map = _fetch_protections(shorts_only, target_sdk=target_sdk_val)
+    framework_names = [n for n, _ in declared if n.startswith("android.")]
+    protection_map = _fetch_protections(framework_names, target_sdk=target_sdk_val, report=report)
     risk_counts, groups, oem_counts, fw_ds, oem_names = _classify_permissions(declared, protection_map)
 
     d = risk_counts.get("dangerous", 0)

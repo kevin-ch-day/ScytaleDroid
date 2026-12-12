@@ -70,8 +70,8 @@ def test_group_hits_include_health_and_background_pairs() -> None:
             ("android.permission.READ_HEALTH_DATA_IN_BACKGROUND", "uses-permission"),
         ],
         {
-            "BACKGROUND_CAMERA": "dangerous|instant",
-            "RECORD_BACKGROUND_AUDIO": "dangerous",
+            "android.permission.BACKGROUND_CAMERA": "dangerous|instant",
+            "android.permission.RECORD_BACKGROUND_AUDIO": "dangerous",
         },
     )
     assert groups["SENS"] >= 1

@@ -109,8 +109,8 @@ def compute_metrics_bundle(report: Any, string_data: Mapping[str, object]) -> Me
     declared = [name for name, _tag in declared_pairs]
     flags = getattr(report, "manifest_flags", None)
 
-    shorts_only = [
-        name.split(".")[-1].upper()
+    framework_names = [
+        name
         for name in declared
         if isinstance(name, str) and name.startswith("android.")
     ]
@@ -153,7 +153,7 @@ def compute_metrics_bundle(report: Any, string_data: Mapping[str, object]) -> Me
     special_risk_normals = len(special_risk_normals_set)
     catalog_signals = collect_catalog_score_signals(profiles_section)
 
-    pmap = _prot_map(shorts_only, target_sdk)
+    pmap = _prot_map(framework_names, target_sdk, report=report)
     rc, groups, vc, _fw_ds, _vn = _classify(declared_pairs, pmap)
     dangerous = rc.get("dangerous", 0)
     signature = rc.get("signature", 0)

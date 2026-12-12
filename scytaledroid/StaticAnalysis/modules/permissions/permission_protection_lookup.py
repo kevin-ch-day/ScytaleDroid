@@ -1,107 +1,50 @@
-# File: permission_protection_lookup.py
-"""Framework permission protection-level lookups."""
+"""Read exact protection results for permission summaries."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from pathlib import Path
+from collections.abc import Iterable, Mapping
 
-import yaml
-
-_FALLBACK_PROTECTION_CACHE: dict[str, dict[str, object]] | None = None
-
-
-def _load_fallback_protections() -> dict[str, dict[str, object]]:
-    global _FALLBACK_PROTECTION_CACHE
-    if _FALLBACK_PROTECTION_CACHE is not None:
-        return _FALLBACK_PROTECTION_CACHE
-
-    mapping: dict[str, dict[str, object]] = {}
-    path = Path("config/framework_permissions.yaml")
-    if path.exists():
-        try:
-            with path.open("r", encoding="utf-8") as handle:
-                payload = yaml.safe_load(handle) or []
-            if isinstance(payload, list):
-                for item in payload:
-                    if not isinstance(item, dict):
-                        continue
-                    short = str(item.get("short") or item.get("perm_name") or "").upper()
-                    if not short:
-                        continue
-                    mapping[short] = item
-        except Exception:
-            mapping = {}
-    _FALLBACK_PROTECTION_CACHE = mapping
-    return _FALLBACK_PROTECTION_CACHE
+from .catalog import load_permission_catalog
 
 
 def _fetch_protections(
-    names: list[str],
+    names: Iterable[str],
     target_sdk: int | None = None,
+    *,
+    report: object | None = None,
 ) -> Mapping[str, str | None]:
-    """Best-effort DB lookup of framework protection levels for given names.
+    """Use recorded results first, then exact catalog definitions.
 
-    Returns a mapping of perm_name -> protection or None. On any error, returns
-    an empty mapping.
+    ``target_sdk`` is retained for callers, but is not a platform API level.
+    A target below a definition's introduction does not make the definition
+    unavailable on a newer device. This lookup has no device API evidence.
     """
-    try:  # optional DB dependency
-        from scytaledroid.Database.db_func.permissions.permission_dicts import (
-            fetch_aosp_protection_map,
-        )
 
-        db_map = fetch_aosp_protection_map(names, target_sdk=target_sdk)
-    except Exception:
-        db_map = {}
+    del target_sdk
 
-    names_upper = {str(name).upper() for name in names}
-    results: dict[str, str | None] = {
-        key.upper(): value for key, value in (db_map or {}).items()
-    }
+    requested = tuple(dict.fromkeys(names))
+    metrics = getattr(report, "detector_metrics", None)
+    section = metrics.get("permissions_profile") if isinstance(metrics, Mapping) else None
+    profiles = section.get("permission_profiles") if isinstance(section, Mapping) else None
+    if isinstance(profiles, Mapping):
+        results: dict[str, str | None] = {}
+        for name in requested:
+            profile = profiles.get(name)
+            value = profile.get("protection") if isinstance(profile, Mapping) else None
+            results[name] = value if isinstance(value, str) and value != "unknown" else None
+        return results
 
-    missing = [name for name in names_upper if name not in results]
-    if missing:
-        try:
-            from .catalog import load_permission_catalog
-
-            catalog = load_permission_catalog()
-        except Exception:
-            catalog = None
-        if catalog is not None:
-            for name in list(missing):
-                candidates = (name, f"android.permission.{name}")
-                for candidate in candidates:
-                    descriptor = catalog.describe(candidate)
-                    if descriptor is None or not descriptor.protection:
-                        continue
-                    results[name] = "|".join(descriptor.protection)
-                    missing.remove(name)
-                    break
-
-    if missing:
-        fallback = _load_fallback_protections()
-        for name in missing:
-            entry = fallback.get(name)
-            if not entry:
-                continue
-            added = entry.get("added_api")
-            deprecated = entry.get("deprecated_api")
-            if target_sdk is not None:
-                try:
-                    added_int = int(added) if added is not None else None
-                except (TypeError, ValueError):
-                    added_int = None
-                try:
-                    deprecated_int = int(deprecated) if deprecated is not None else None
-                except (TypeError, ValueError):
-                    deprecated_int = None
-                if added_int is not None and target_sdk < added_int:
-                    continue
-                if deprecated_int is not None and target_sdk >= deprecated_int:
-                    pass
-            protection = entry.get("protection")
-            results[name] = str(protection) if protection not in (None, "") else None
-
+    if report is not None:
+        return dict.fromkeys(requested)
+    if not requested:
+        return {}
+    catalog = load_permission_catalog()
+    results = {}
+    for name in requested:
+        descriptor = catalog.describe(name)
+        if descriptor is None or descriptor.name != name:
+            continue
+        results[name] = "|".join(descriptor.protection) or None
     return results
 
 
