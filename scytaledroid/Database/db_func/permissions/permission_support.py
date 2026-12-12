@@ -230,8 +230,8 @@ def seed_signal_catalog(
 
     for raw_payload in payloads:
         payload = dict(raw_payload)
-        key = str(payload.get("signal_key", "")).strip()
-        if not key:
+        raw_key = payload.get("signal_key")
+        if not isinstance(raw_key, str) or not (key := raw_key.strip()):
             continue
 
         payload["signal_key"] = key

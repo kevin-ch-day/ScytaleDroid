@@ -385,3 +385,15 @@ def test_signal_sync_uses_same_key_for_lookup_and_write(monkeypatch):
     entries = [{"signal_key": " camera ", "display_name": "new"}]
     assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 1}
     assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 0}
+
+
+def test_signal_sync_does_not_coerce_nonstring_keys(monkeypatch):
+    from scytaledroid.Database.db_func.permissions.permission_support import seed_signal_catalog
+
+    monkeypatch.setattr(permission_intel, "fetch_signal_catalog_rows", lambda: [{"signal_key": "None"}])
+    def unexpected(*_args):
+        pytest.fail("non-string key reached a catalog writer")
+    monkeypatch.setattr(permission_intel, "insert_signal_catalog_row", unexpected)
+    monkeypatch.setattr(permission_intel, "update_signal_catalog_row", unexpected)
+    entries = [{"signal_key": key, "display_name": "changed"} for key in (None, True, 12)]
+    assert seed_signal_catalog(entries) == {"inserted": 0, "updated": 0}
