@@ -87,28 +87,10 @@ def persist_declared_permissions(
     ):
         raise ValueError("legacy permission intake cannot safely write padded or case-colliding names")
 
-    # The legacy dictionary has a case-insensitive key. A read-only summary
-    # retains its existing collapsed grain; writes reject ambiguous input above.
-    def _display_names_by_identity(values: Iterable[str]) -> dict[str, str]:
-        names = sorted(
-            {
-                str(name).strip()
-                for name in values
-                if isinstance(name, str) and str(name).strip()
-            },
-            key=lambda value: (value.casefold(), value),
-        )
-        indexed: dict[str, str] = {}
-        for name in names:
-            indexed.setdefault(name.casefold(), name)
-        return indexed
-
-    requested_by_identity = _display_names_by_identity(requested_values)
-    custom_by_identity = _display_names_by_identity(definition_values)
-    combined_by_identity = {**requested_by_identity, **custom_by_identity}
-    declared_names: Iterable[str] = tuple(
-        combined_by_identity[key] for key in sorted(combined_by_identity)
-    )
+    # Read-only classification preserves each spelling; writes above refuse
+    # identities that the legacy key cannot represent separately.
+    custom_names = {name for name in definition_values if isinstance(name, str) and name}
+    declared_names = tuple(sorted(exact_names))
     try:
         from scytaledroid.Database.db_func.permissions import permission_dicts as _pd
     except Exception:
@@ -117,10 +99,10 @@ def persist_declared_permissions(
     aosp_candidates = [
         str(n)
         for n in declared_names
-        if isinstance(n, str) and n.lower().startswith("android.permission.")
+        if isinstance(n, str) and n.startswith("android.permission.")
     ]
     try:
-        aosp_entries = _pd.fetch_aosp_entries(aosp_candidates, case_insensitive=True)
+        aosp_entries = _pd.fetch_aosp_entries(aosp_candidates)
         oem_entries = _pd.fetch_oem_entries(declared_names)
         vendor_prefix_rules = _pd.fetch_vendor_prefix_rules()
     except Exception:
@@ -128,16 +110,14 @@ def persist_declared_permissions(
         # Do not classify or queue entries against a partial lookup.
         return {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0,
                 "unavailable": len(declared_names)}
-    aosp_lower = {key.lower(): value for key, value in aosp_entries.items()}
-
     counts = {"aosp": 0, "oem": 0, "app_defined": 0, "unknown": 0}
     for name in declared_names:
-        if not isinstance(name, str) or not name.strip():
+        if not isinstance(name, str) or not name:
             continue
         raw, norm, has_internal_ws = _normalize_permission_token(name)
         lowered_norm = norm.lower()
         malformed_prefix = any(lowered_norm.startswith(prefix) for prefix in _MALFORMED_PREFIXES)
-        if has_internal_ws or malformed_prefix or not _valid_permission_token(norm):
+        if raw != norm or has_internal_ws or malformed_prefix or not _valid_permission_token(norm):
             try:
                 note_parts = []
                 if raw.strip() != norm:
@@ -165,8 +145,8 @@ def persist_declared_permissions(
             counts["unknown"] += 1
             continue
 
-        is_android = lowered_norm.startswith("android.permission.")
-        aosp_hit = aosp_lower.get(lowered_norm) if is_android else None
+        is_android = norm.startswith("android.permission.")
+        aosp_hit = aosp_entries.get(norm) if is_android else None
         if aosp_hit:
             counts["aosp"] += 1
             continue
@@ -180,7 +160,7 @@ def persist_declared_permissions(
             counts["oem"] += 1
             continue
 
-        if norm.casefold() in custom_by_identity:
+        if norm in custom_names:
             try:
                 if mutation_authorized:
                     _pd.upsert_unknown(

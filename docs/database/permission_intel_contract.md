@@ -30,8 +30,8 @@ when the same APK does not request it. They are not collapsed into shared
 `android_permission_obs_sample` facts: that table has no agreed source-aware
 identity capable of preserving requested-versus-defined evidence.
 
-The legacy dictionary uses a case-insensitive key and its read-only summary
-retains a case-folded grain. When mutation is authorized, intake rejects padded
+The legacy dictionary uses a case-insensitive key, but read-only classification
+preserves exact input spelling. When mutation is authorized, intake rejects padded
 permission names and distinct names that collide under case folding before any
 dictionary access or writes. Exact duplicate requests and definitions may still
 share one legacy row. This legacy surface does not establish source-aware

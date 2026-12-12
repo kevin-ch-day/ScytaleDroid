@@ -408,3 +408,27 @@ def test_ambiguous_legacy_intake_refuses_before_access(monkeypatch, requests, de
             sha256=None, artifact_label=None, declared=iter(requests),
             custom_declared=iter(definitions), database_mutation_authorized=True,
         )
+
+
+def test_read_only_intake_keeps_case_distinct_identities(monkeypatch) -> None:
+    upper = "android.permission.Synthetic"
+    lower = "android.permission.synthetic"
+    captured = []
+
+    def fetch(names, **kwargs):
+        captured.append((tuple(names), kwargs))
+        return {upper: {"permission_string": upper}}
+
+    monkeypatch.setattr(permission_dicts_db, "fetch_aosp_entries", fetch)
+    monkeypatch.setattr(permission_dicts_db, "fetch_oem_entries", lambda *_a, **_k: {})
+    monkeypatch.setattr(permission_dicts_db, "fetch_vendor_prefix_rules", lambda *_a, **_k: [])
+    monkeypatch.setattr(permission_dicts_db, "upsert_unknown", lambda *_a, **_k: pytest.fail("write"))
+    counts = permissions_db.persist_declared_permissions(
+        package_name="synthetic.package", version_name=None, version_code=None,
+        sha256=None, artifact_label=None, declared=(upper, lower),
+        database_mutation_authorized=False,
+    )
+    assert counts["aosp"] == 1
+    assert counts["unknown"] == 1
+    assert set(captured[0][0]) == {upper, lower}
+    assert captured[0][1].get("case_insensitive", False) is False
