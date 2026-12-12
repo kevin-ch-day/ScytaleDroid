@@ -24,6 +24,7 @@ from scytaledroid.Database.db_func.static_analysis.persistence_failures import (
 )
 from scytaledroid.Database.db_utils import diagnostics as db_diagnostics
 from scytaledroid.Database.db_utils.package_utils import normalize_package_name
+from scytaledroid.Database.db_utils.static_analysis_version_capacity import require_version_fits
 from scytaledroid.DeviceAnalysis.services import artifact_store
 from scytaledroid.Utils.LoggingUtils import logging_utils as log
 from scytaledroid.Utils.version_utils import get_git_commit
@@ -1550,6 +1551,7 @@ def persist_run_summary(
     else:
         try:
             require_canonical_schema()
+            require_version_fits(core_q.run_sql, getattr(br, "analysis_version", None))
         except Exception as exc:
             message = f"Canonical schema guard failed for {run_package}: {exc}"
             log.warning(message, category="static_analysis")

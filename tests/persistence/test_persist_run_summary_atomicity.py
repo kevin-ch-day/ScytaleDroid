@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
 from scytaledroid.StaticAnalysis.cli.persistence import run_summary as rs
 
 
@@ -602,3 +603,30 @@ def test_redact_finding_evidence_payload_masks_jwt_like_tokens() -> None:
     redacted = rs._redact_finding_evidence_payload(raw)  # noqa: SLF001 - contract guard
     assert "eyJhbGci" not in redacted
     assert "[REDACTED:JWT]" in redacted
+
+
+def test_version_capacity_checks_only_long_values_and_fails_closed():
+    from scytaledroid.Database.db_utils.static_analysis_version_capacity import require_version_fits
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("short version triggered a query")
+    require_version_fits(unexpected, "x" * 32)
+    with pytest.raises(RuntimeError, match="needs 33 characters"):
+        require_version_fits(lambda *_a, **_k: (32,), "x" * 33)
+    with pytest.raises(RuntimeError, match="cannot verify"):
+        require_version_fits(lambda *_a, **_k: None, "x" * 33)
+    require_version_fits(lambda *_a, **_k: (64,), "x" * 33)
+
+
+def test_overlong_version_is_refused_before_persistence(monkeypatch):
+    report = _DummyReport()
+    report.analysis_version = "x" * 33
+    monkeypatch.setattr(rs, "require_canonical_schema", lambda: None)
+    monkeypatch.setattr(rs.core_q, "run_sql", lambda *_a, **_k: (32,))
+    monkeypatch.setattr(rs, "database_session", lambda: pytest.fail("transaction opened"))
+    outcome = rs.persist_run_summary(
+        report, {}, "com.example.app", session_stamp="test", scope_label="test",
+        finding_totals={}, baseline_payload={}, dry_run=False
+    )
+    assert not outcome.success
+    assert any("needs 33 characters" in error for error in outcome.errors)
