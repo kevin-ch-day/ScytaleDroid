@@ -13,6 +13,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -78,7 +79,10 @@ def _connect():
 
     cfg = db_config.DB_CONFIG
     engine = str(cfg.get("engine", "")).lower()
-    host = cfg.get("host") or os.environ.get("SCYTALEDROID_DB_HOST", "localhost")
+    raw_url = (os.environ.get("SCYTALEDROID_DB_URL") or "").strip()
+    host = urlparse(raw_url).hostname if raw_url else (os.environ.get("SCYTALEDROID_DB_HOST") or "").strip()
+    if not host:
+        raise ValueError("explicit database host required")
     port = int(cfg.get("port") or os.environ.get("SCYTALEDROID_DB_PORT", "3306"))
     user = (
         str(cfg.get("user") or "")
