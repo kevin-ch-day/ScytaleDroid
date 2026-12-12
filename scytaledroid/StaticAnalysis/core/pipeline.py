@@ -429,6 +429,9 @@ def _summarize_string_index_metadata(string_index: object) -> dict[str, object]:
         "string_index_native_strings": native_strings,
         "string_index_asset_strings": asset_strings,
         "resource_string_fallback_count": int(getattr(string_index, "aapt2_resource_fallback_count", 0) or 0),
+        "string_index_source_read_failures": dict(
+            getattr(string_index, "source_read_failures", {}) or {}
+        ),
     }
 
 

@@ -303,6 +303,68 @@ def test_index_failure_is_unavailable_not_zero_counts(monkeypatch) -> None:
     assert payload["counts"] == {}
 
 
+def test_entry_inventory_failure_is_unavailable(monkeypatch) -> None:
+    class FailingApk:
+        def get_files(self):
+            raise RuntimeError("ZIP directory unavailable")
+
+    monkeypatch.setattr(engine, "open_apk_safely", lambda _path: (FailingApk(), []))
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "unavailable"
+    assert payload["error_stage"] == "build_string_index"
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["counts"] == {}
+
+
+def test_entry_read_failure_marks_string_result_partial(monkeypatch) -> None:
+    class PartialApk:
+        def get_files(self):
+            return ("assets/config.txt", "assets/unreadable.txt")
+
+        def get_file(self, name):
+            if name == "assets/unreadable.txt":
+                raise OSError("unreadable entry")
+            return b"https://api.example.test/v1"
+
+    monkeypatch.setattr(engine, "open_apk_safely", lambda _path: (PartialApk(), []))
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "partial"
+    assert payload["extra_counts"]["source_entry_read_error"] == 1
+    assert payload["counts"]["endpoints"] >= 1
+
+
+def test_entry_memory_failure_is_unavailable(monkeypatch) -> None:
+    class ExhaustedApk:
+        def get_files(self):
+            return ("classes.dex",)
+
+        def get_file(self, _name):
+            raise MemoryError()
+
+    monkeypatch.setattr(engine, "open_apk_safely", lambda _path: (ExhaustedApk(), []))
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "unavailable"
+    assert payload["error_stage"] == "build_string_index"
+    assert payload["error_type"] == "MemoryError"
+
+
+def test_resource_table_error_marks_result_partial(monkeypatch) -> None:
+    class PartialResourcesApk:
+        def get_files(self):
+            return ("resources.arsc",)
+
+        def get_file(self, _name):
+            return b"\x00" * 64
+
+        def get_android_resources(self):
+            raise ValueError("resource table invalid")
+
+    monkeypatch.setattr(engine, "open_apk_safely", lambda _path: (PartialResourcesApk(), []))
+    payload = engine.analyse_strings("/not/an/apk")
+    assert payload["analysis_status"] == "partial"
+    assert payload["extra_counts"]["source_resource_table_error"] == 1
+
+
 def test_policy_noise_does_not_hide_shaped_native_token_candidate() -> None:
     synthetic = "AIza" + "0123456789abcdefghijklmnopqrstuvwxy"
     index = StringIndex(

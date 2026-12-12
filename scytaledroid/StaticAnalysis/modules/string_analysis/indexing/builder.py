@@ -54,22 +54,24 @@ def _run_with_fd_capture(callable_obj):
     stderr_fd = os.dup(2)
     temp = tempfile.TemporaryFile(mode="w+b")
     try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os.dup2(temp.fileno(), 1)
-        os.dup2(temp.fileno(), 2)
-        result = callable_obj()
-        sys.stdout.flush()
-        sys.stderr.flush()
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.dup2(temp.fileno(), 1)
+            os.dup2(temp.fileno(), 2)
+            result = callable_obj()
+            sys.stdout.flush()
+            sys.stderr.flush()
+        finally:
+            os.dup2(stdout_fd, 1)
+            os.dup2(stderr_fd, 2)
+            os.close(stdout_fd)
+            os.close(stderr_fd)
+        temp.seek(0)
+        raw = temp.read()
+        return result, raw.decode("utf-8", errors="replace")
     finally:
-        os.dup2(stdout_fd, 1)
-        os.dup2(stderr_fd, 2)
-        os.close(stdout_fd)
-        os.close(stderr_fd)
-    temp.seek(0)
-    raw = temp.read()
-    temp.close()
-    return result, raw.decode("utf-8", errors="replace")
+        temp.close()
 
 
 def build_string_index(
@@ -84,12 +86,13 @@ def build_string_index(
 
     indexing_mode = "split_lightweight" if is_split_member and split_member_policy == "lightweight" else "full"
     include_resource_table = include_resources and indexing_mode == "full"
+    source_read_failures: dict[str, int] = {}
 
     def _collect() -> tuple:
-        file_entries = collect_file_strings(apk, mode=indexing_mode)
+        file_entries = collect_file_strings(apk, mode=indexing_mode, read_failures=source_read_failures)
         if not include_resource_table:
             return file_entries
-        return file_entries + collect_resource_table_strings(apk)
+        return file_entries + collect_resource_table_strings(apk, read_failures=source_read_failures)
 
     buffer = io.StringIO()
     with redirect_stdout(buffer), redirect_stderr(buffer):
@@ -142,6 +145,7 @@ def build_string_index(
         strings=filtered,
         resource_bounds_warnings=warnings,
         aapt2_resource_fallback_count=len(added_fallback_entries),
+        source_read_failures=dict(source_read_failures),
     )
 
 

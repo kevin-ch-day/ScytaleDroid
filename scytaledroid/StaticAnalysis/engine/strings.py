@@ -283,6 +283,14 @@ def _analyse_strings_from_index(
     counts: dict[str, int] = {bucket: 0 for bucket in BUCKET_ORDER}
     counts.setdefault("trailing_punct_trimmed", 0)
     extra_counts: Counter[str] = Counter()
+    source_read_failures = {
+        str(kind): int(count)
+        for kind, count in (getattr(index, "source_read_failures", {}) or {}).items()
+        if int(count) > 0
+    }
+    extra_counts.update(
+        {f"source_{kind}": count for kind, count in source_read_failures.items()}
+    )
     samples: dict[str, list[StringHit]] = defaultdict(list)
     noise_counts: Counter[str] = Counter()
     regex_skipped = 0
@@ -691,7 +699,9 @@ def _analyse_strings_from_index(
             "mode": mode,
             "https_in_risk": include_https_risk,
         },
-        "analysis_status": "partial" if resource_strings_skipped or bounds_warnings else "complete",
+        "analysis_status": (
+            "partial" if resource_strings_skipped or bounds_warnings or source_read_failures else "complete"
+        ),
     }
 
 

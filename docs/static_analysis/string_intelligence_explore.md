@@ -74,6 +74,16 @@ Exploratory summaries report the noise gate metrics:
 * `regex_skipped` – count of long strings skipped before regex matching.
 * `noise_counts` – top noise tags triggered during collection.
 
+The string payload also carries an extraction health state. An APK-open or ZIP
+entry-inventory failure is `analysis_status=unavailable` with empty counts, not
+a clean zero. Individual ZIP member or resource-reader failures are counted in
+`extra_counts` under `source_file_not_present`, `source_entry_read_error`,
+`source_resource_table_error`, `source_resolved_resource_error`, or
+`source_named_resource_error`; a result with any such failure is `partial`.
+The static report metadata retains the same failure counts under
+`string_index_source_read_failures`. These counts describe unread evidence,
+not candidate detections.
+
 ## Programmatic access
 
 The updated `CollectionMetrics` dataclass now tracks:

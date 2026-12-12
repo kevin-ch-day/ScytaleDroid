@@ -5,8 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import zipfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, MutableMapping
 
 from scytaledroid.StaticAnalysis._androguard import APK, FileNotPresent
 from scytaledroid.StaticAnalysis.engine import aapt2_fallback
@@ -54,12 +53,20 @@ _TEXT_FORWARD_TOKENS: tuple[str, ...] = (
 _AAPT2_FALLBACK_LOCALE_PREFIXES = ("en",)
 
 
-def iterate_resource_strings(resources: object) -> Iterable[str]:
+def iterate_resource_strings(
+    resources: object,
+    *,
+    read_failures: MutableMapping[str, int] | None = None,
+) -> Iterable[str]:
     """Best-effort generator for resource string values."""
 
     try:
         public = resources.get_resolved_strings()
+    except MemoryError:
+        raise
     except Exception:
+        if read_failures is not None:
+            read_failures["resolved_resource_error"] = read_failures.get("resolved_resource_error", 0) + 1
         public = None
 
     if isinstance(public, Mapping):
@@ -68,7 +75,11 @@ def iterate_resource_strings(resources: object) -> Iterable[str]:
     if hasattr(resources, "get_string_resources"):  # pragma: no cover - optional API
         try:
             entries = resources.get_string_resources()
+        except MemoryError:
+            raise
         except Exception:
+            if read_failures is not None:
+                read_failures["named_resource_error"] = read_failures.get("named_resource_error", 0) + 1
             entries = None
         if isinstance(entries, Mapping):
             yield from _iter_nested_string_values(entries)
@@ -196,13 +207,16 @@ def _allow_utf_expansion(mode: str, origin_type: str, name: str) -> bool:
     return False
 
 
-def collect_file_strings(apk: APK, *, mode: str = "full") -> tuple[IndexedString, ...]:
+def collect_file_strings(
+    apk: APK,
+    *,
+    mode: str = "full",
+    read_failures: MutableMapping[str, int] | None = None,
+) -> tuple[IndexedString, ...]:
     """Extract UTF-8 string fragments from APK file entries."""
 
-    try:
-        file_names = sorted(apk.get_files() or [])
-    except (RuntimeError, zipfile.BadZipFile):  # pragma: no cover - corrupted APKs
-        return tuple()
+    # A failed entry inventory is unavailable evidence, not a clean empty index.
+    file_names = sorted(apk.get_files() or [])
 
     collected: list[IndexedString] = []
 
@@ -218,8 +232,14 @@ def collect_file_strings(apk: APK, *, mode: str = "full") -> tuple[IndexedString
         try:
             blob = apk.get_file(name)
         except FileNotPresent:  # pragma: no cover - race condition/odd APKs
+            if read_failures is not None:
+                read_failures["file_not_present"] = read_failures.get("file_not_present", 0) + 1
             continue
+        except MemoryError:
+            raise
         except Exception:  # pragma: no cover - keep extraction resilient
+            if read_failures is not None:
+                read_failures["entry_read_error"] = read_failures.get("entry_read_error", 0) + 1
             continue
 
         if not blob:
@@ -310,7 +330,11 @@ def classify_origin_type(path: str) -> str | None:
     return None
 
 
-def collect_resource_table_strings(apk: APK) -> tuple[IndexedString, ...]:
+def collect_resource_table_strings(
+    apk: APK,
+    *,
+    read_failures: MutableMapping[str, int] | None = None,
+) -> tuple[IndexedString, ...]:
     """Extract resolved resource-table strings from *apk* when available."""
 
     getter = getattr(apk, "get_android_resources", None)
@@ -319,7 +343,11 @@ def collect_resource_table_strings(apk: APK) -> tuple[IndexedString, ...]:
 
     try:
         resources = getter()
+    except MemoryError:
+        raise
     except Exception:
+        if read_failures is not None:
+            read_failures["resource_table_error"] = read_failures.get("resource_table_error", 0) + 1
         return tuple()
     if resources is None:
         return tuple()
@@ -329,7 +357,7 @@ def collect_resource_table_strings(apk: APK) -> tuple[IndexedString, ...]:
     seen: set[str] = set()
     collected: list[IndexedString] = []
 
-    for value in iterate_resource_strings(resources):
+    for value in iterate_resource_strings(resources, read_failures=read_failures):
         normalized = value.strip()
         if not normalized or normalized in seen:
             continue
