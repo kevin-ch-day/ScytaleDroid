@@ -1,12 +1,9 @@
 """Persistence helpers for per-run permission matrices.
 
 Contract (matrix vs ``static_permission_risk_vnext``):
-    ``static_permission_matrix.permission_name`` is **detector-facing evidence**:
-    keys are ``strip()``-normalized, duplicates collapse using a **lowercase canonical
-    key** for dedupe only, but the **stored string keeps the first-seen spelling**
-    (e.g. ``android.permission.USE_BIOMETRIC`` if that key appeared first). This
-    preserves how the manifest/detector surfaced the permission for operators and
-    Web cohort rules that still match on the stored string.
+    ``static_permission_matrix.permission_name`` is detector-facing exact text.
+    Ambiguous names are rejected before replacement because the deployed SQL
+    unique key is case-insensitive. No later spelling is silently discarded.
 
     ``static_permission_risk_vnext.permission_name`` is the **canonical lowercase**
     identity used for joins and rollups. Any SQL joining matrix → vnext must align
@@ -23,6 +20,7 @@ from scytaledroid.Database.db_func.static_analysis import static_permission_matr
 from scytaledroid.StaticAnalysis.modules.permissions import load_permission_catalog
 from scytaledroid.Utils.LoggingUtils import logging_utils as log
 
+from .permission_identity import validated_permission_profiles
 from .utils import require_canonical_schema
 
 
@@ -56,14 +54,15 @@ def persist_permission_matrix(
 ) -> None:
     """Persist permission profile metadata when available.
 
-    Rows are deduped by lowercase canonical permission string but ``permission_name``
-    retains the first profile key spelling after ``strip()`` — not forced lowercase
-    (see module docstring).
+    Profile names are preflighted before replacement. An unsupported
+    exact-name collision aborts persistence.
+
     """
 
     require_canonical_schema()
     if static_run_id is None or permission_profiles is None:
         return
+    validated = validated_permission_profiles(permission_profiles)
     if not matrix_db.ensure_table():
         raise RuntimeError(
             "static_permission_matrix table missing or unreachable; "
@@ -95,21 +94,9 @@ def persist_permission_matrix(
         return _catalog_descriptor(permission, catalog)
 
     rows: list[dict[str, object]] = []
-    seen_canonical: set[str] = set()
-    for name, profile in permission_profiles.items():
+    for name, profile in validated:
         try:
-            raw_perm = str(name or "").strip()
-            if not raw_perm:
-                continue
-            canon_key = raw_perm.lower()
-            if canon_key in seen_canonical:
-                log.debug(
-                    f"Skipping duplicate static_permission_matrix row after canonicalization ({canon_key}) "
-                    f"for {package_name}",
-                    category="static_analysis",
-                )
-                continue
-            seen_canonical.add(canon_key)
+            raw_perm = name
 
             tokens = profile.get("tokens") if isinstance(profile, Mapping) else None
             token_payload: str | None = None

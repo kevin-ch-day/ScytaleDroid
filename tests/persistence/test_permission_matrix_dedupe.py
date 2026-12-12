@@ -73,59 +73,8 @@ def test_explicit_empty_profile_clears_matrix(monkeypatch) -> None:
     assert calls == [(42, ())]
 
 
-def test_permission_matrix_skips_case_colliding_keys(monkeypatch) -> None:
-    captured: list[dict[str, object]] = []
-
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda _rid, rows: captured.extend(list(rows)),
-    )
-
-    persist_permission_matrix(
-        static_run_id=1,
-        package_name="com.example.app",
-        apk_id=None,
-        permission_profiles={
-            "Android.Permission.CAMERA": {"is_runtime_dangerous": True},
-            "android.permission.camera": {"is_runtime_dangerous": False},
-        },
-    )
-    assert len(captured) == 1
-    assert captured[0]["permission_name"] == "Android.Permission.CAMERA"
 
 
-def test_permission_matrix_strips_leading_trailing_whitespace_on_keys(monkeypatch) -> None:
-    captured: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda _rid, rows: captured.extend(list(rows)),
-    )
-    persist_permission_matrix(
-        static_run_id=21,
-        package_name="com.example.ws",
-        apk_id=None,
-        permission_profiles={
-            "  android.permission.INTERNET  ": {"is_runtime_dangerous": False},
-        },
-    )
-    assert len(captured) == 1
-    assert captured[0]["permission_name"] == "android.permission.INTERNET"
 
 
 def test_permission_matrix_fills_catalog_fields_when_profile_omits_them(monkeypatch) -> None:
@@ -185,61 +134,8 @@ def test_permission_matrix_fills_catalog_fields_when_profile_omits_them(monkeypa
     assert flags["feature_dependency"] == "android.hardware.camera"
 
 
-def test_permission_matrix_skips_empty_keys(monkeypatch) -> None:
-    captured: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda _rid, rows: captured.extend(list(rows)),
-    )
-    persist_permission_matrix(
-        static_run_id=2,
-        package_name="com.example.app",
-        apk_id=None,
-        permission_profiles={
-            "": {"is_runtime_dangerous": False},
-            "android.permission.INTERNET": {"is_runtime_dangerous": False},
-        },
-    )
-    assert len(captured) == 1
-    assert captured[0]["permission_name"] == "android.permission.INTERNET"
 
 
-def test_permission_matrix_split_like_merged_profiles_same_perm_different_casing(
-    monkeypatch,
-) -> None:
-    """Merged base+split profile maps often repeat the same perm with different casing."""
-    captured: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
-        lambda _rid, rows: captured.extend(list(rows)),
-    )
-    persist_permission_matrix(
-        static_run_id=3,
-        package_name="com.example.splits",
-        apk_id=None,
-        permission_profiles={
-            "android.permission.USE_BIOMETRIC": {"is_runtime_dangerous": True},
-            "android.permission.use_biometric": {"is_runtime_dangerous": False},
-        },
-    )
-    assert len(captured) == 1
-    assert captured[0]["permission_name"] == "android.permission.USE_BIOMETRIC"
 
 
 def test_permission_matrix_replace_failure_propagates(monkeypatch) -> None:
@@ -297,3 +193,26 @@ def test_replace_for_run_batches_inserts(monkeypatch) -> None:
     assert captured["rows"][0][queries.INSERT_ROW_KEYS.index("permission_name")] == (
         "android.permission.INTERNET"
     )
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("sample.Permission", "sample.permission"), (" sample.permission",), ("",),
+     ("sample.é", "sample.e")],
+)
+def test_matrix_rejects_ambiguous_names_before_replacement(monkeypatch, names) -> None:
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.require_canonical_schema",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.ensure_table",
+        lambda: pytest.fail("invalid identities must not reach table setup"),
+    )
+    monkeypatch.setattr(
+        "scytaledroid.StaticAnalysis.cli.persistence.permission_matrix.matrix_db.replace_for_run",
+        lambda *args, **kwargs: pytest.fail("invalid identities must not replace rows"),
+    )
+    with pytest.raises(ValueError):
+        persist_permission_matrix(static_run_id=1, package_name="synthetic.package",
+                                  apk_id=None, permission_profiles={name: {} for name in names})

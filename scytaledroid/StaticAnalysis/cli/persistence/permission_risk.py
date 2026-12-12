@@ -7,7 +7,6 @@ static risk.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Mapping
 
 from scytaledroid.Database.db_func.static_analysis import (
@@ -23,6 +22,7 @@ from scytaledroid.StaticAnalysis.modules.permissions.analysis.name_patterns impo
 )
 from scytaledroid.Utils.LoggingUtils import logging_utils as log
 
+from .permission_identity import validated_permission_profiles
 from .utils import canonical_decimal_text, first_text, require_canonical_schema
 
 _RISK_SCORES_TABLE_READY = False
@@ -97,28 +97,13 @@ def _persist_permission_risk_vnext(
     risk_score_text: str,
     permission_profiles: Mapping[str, Mapping[str, object]],
 ) -> list[dict[str, str]]:
-    """Upsert vnext rows; return structured warnings (e.g. duplicate canonical permissions).
-
-    ``permission_name`` on insert is always ``str(key).strip().lower()`` — canonical
-    lowercase identity. Join matrix → vnext in SQL using ``LOWER(spm.permission_name)``
-    (see ``permission_matrix`` module docstring for matrix display semantics).
-    """
-
+    """Upsert vnext rows after exact-name collision preflight."""
+    validated = validated_permission_profiles(permission_profiles)
     if not _ensure_permission_vnext_table():
         raise RuntimeError("static_permission_risk_vnext table unavailable")
-    warnings: list[dict[str, str]] = []
-    seen_permission_names: set[str] = set()
-    duplicate_examples: dict[str, list[str]] = defaultdict(list)
     payloads: list[dict[str, object]] = []
-    for permission_name, profile in permission_profiles.items():
-        perm = str(permission_name or "").strip()
-        if not perm:
-            continue
+    for perm, profile in validated:
         canonical_perm = perm.lower()
-        if canonical_perm in seen_permission_names:
-            duplicate_examples[canonical_perm].append(perm)
-            continue
-        seen_permission_names.add(canonical_perm)
         risk_class, rationale_code = _risk_class_and_reason(profile, permission_name=perm)
         payloads.append(
             {
@@ -133,27 +118,8 @@ def _persist_permission_risk_vnext(
         permission_risk_db.upsert_vnext(payloads[0])
     elif payloads:
         permission_risk_db.upsert_vnext_many(payloads)
-    for canonical_perm in sorted(duplicate_examples):
-        examples = duplicate_examples[canonical_perm]
-        sample = examples[:5]
-        log.warning(
-            (
-                f"Skipped {len(examples)} duplicate permission entries after canonicalization "
-                f"({canonical_perm}); manifest/detector emitted multiple keys — keeping first profile "
-                f"(examples: {sample})"
-            ),
-            category="static_analysis",
-        )
-        warnings.append(
-            {
-                "warning_code": "duplicate_permission_skipped",
-                "canonical_permission_name": canonical_perm,
-                "duplicates_skipped_count": str(len(examples)),
-                "duplicate_examples": ",".join(examples[:8]),
-                "message": "kept first profile; skipped duplicates after canonicalization",
-            }
-        )
-    return warnings
+    return []
+
 
 
 def persist_permission_risk(
@@ -202,6 +168,12 @@ def persist_permission_risk(
         detail.get("grade"),
     ) or "A"
 
+    profiles = permission_profiles if isinstance(permission_profiles, Mapping) else {}
+    try:
+        validated_permission_profiles(profiles)
+    except ValueError as exc:
+        raise RuntimeError(f"PERSIST_VALIDATION_FAIL: {exc}") from exc
+
     if not _ensure_risk_scores_table():
         raise RuntimeError("risk_scores table unavailable")
     dangerous_count = int(getattr(metrics_bundle, "dangerous_permissions", detail.get("dangerous_count", 0)) or 0)
@@ -227,7 +199,6 @@ def persist_permission_risk(
     except Exception as exc:  # pragma: no cover - defensive
         raise RuntimeError(f"risk_scores upsert failed: {exc}") from exc
 
-    profiles = permission_profiles if isinstance(permission_profiles, Mapping) else {}
     try:
         vnext_warnings = _persist_permission_risk_vnext(
             run_id=int(static_run_id),
