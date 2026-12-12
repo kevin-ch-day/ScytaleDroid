@@ -44,6 +44,7 @@ class PermissionDescriptor:
     background_permission: str | None = None
     authority_class: str | None = None
     feature_dependency: str | None = None
+    declared_protection: tuple[str, ...] = ()
 
     def base_level(self) -> str | None:
         for token in self.protection:
@@ -145,6 +146,7 @@ class PermissionCatalog:
                 "background_permission": descriptor.background_permission,
                 "authority_class": descriptor.authority_class,
                 "feature_dependency": descriptor.feature_dependency,
+                "declared_protection": descriptor.declared_protection,
             }
         return snapshot
 
@@ -236,13 +238,27 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
         applicability_state = "UNKNOWN_SOURCE_PROVENANCE_MISSING"
         protection_state = "UNKNOWN_SOURCE_PROVENANCE_MISSING"
     protection_expr = row.get("compatibility_protection_expression") or row.get("protection_base")
+    declared_protection = _normalise_tokens(protection_expr)
+    feature = str(row.get("feature_dependency") or "").strip() or None
+    if row.get("unresolved_conflict_count"):
+        declaration_state = "MULTIPLE_FEATURE_DEPENDENT_ALTERNATIVES"
+        applicability_state = "UNRESOLVED_SELECTION"
+        protection_state = "UNKNOWN_REQUIRES_BUILD_CONFIGURATION"
+    elif identity_status == "ACCEPTED" and row.get("source_provenance_status") == "PRESENT" and (
+        feature or declaration_state in {"SINGLE_CONDITIONED_DECLARATION", "CONDITIONED"}
+    ):
+        declaration_state = "SINGLE_CONDITIONED_DECLARATION"
+        applicability_state = "REQUIRES_BUILD_CONFIGURATION_EVIDENCE"
+        protection_state = "UNKNOWN_REQUIRES_BUILD_CONFIGURATION"
     tokens = (
-        tuple() if protection_state.startswith("UNKNOWN_") else _normalise_tokens(protection_expr)
+        declared_protection
+        if not protection_state.startswith("UNKNOWN_")
+        and applicability_state in {"UNSPECIFIED", "UNCONDITIONAL", "DECLARED_IN_ACCEPTED_SOURCE_SCOPE_NOT_DEVICE_GRANT"}
+        else ()
     )
     group = _canonical_permission_group(row.get("permission_group"))
     background = str(row.get("background_permission") or "").strip() or None
     authority = str(row.get("authority_class") or "").strip() or None
-    feature = str(row.get("feature_dependency") or "").strip() or None
     return PermissionDescriptor(
         name=name,
         protection=tokens,
@@ -256,6 +272,7 @@ def _descriptor_from_v1_row(row: Mapping[str, object]) -> PermissionDescriptor |
         background_permission=background,
         authority_class=authority,
         feature_dependency=feature,
+        declared_protection=declared_protection,
     )
 
 

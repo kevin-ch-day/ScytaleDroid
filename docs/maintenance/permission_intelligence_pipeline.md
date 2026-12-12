@@ -60,6 +60,8 @@ Rows use **`apk_id` only when** report/metadata provides a real APK repository i
   remains unknown. Catalog source status and version are recorded in the result.
   A v1 row whose identity is missing, unaccepted or retired, or whose source
   provenance is not `PRESENT`, retains an explicit unknown protection state.
+  Feature-conditioned or unresolved conflicting declarations likewise retain
+  their declared protection as evidence while scalar protection remains unknown.
   This check does not establish source completeness or resolve declaration
   conflicts. Analysis catalog lookups use exact permission spelling.
   Missing interpretation views are a **WARN**, not a paper-grade failure.

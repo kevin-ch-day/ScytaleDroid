@@ -66,6 +66,8 @@ def test_v1_lookup_is_binary_and_uses_deployed_views(monkeypatch) -> None:
     assert rows[0]["reference_mode"] == permission_intel.V1_REFERENCE_MODE
     assert rows[0]["scope_complete"] is False
     assert permission_intel.V1_SCYTALEDROID_PERMISSION_VIEW in calls[1]
+    assert "api_permission_declaration_conflict" in calls[1]
+    assert "resolution_status = 'UNRESOLVED'" in calls[1]
     assert permission_intel.V1_CURRENT_PERMISSION_VIEW in calls[1]
     assert "android_permission_v1_1_" not in calls[1]
     assert "BINARY sp.canonical_permission IN" in calls[1]

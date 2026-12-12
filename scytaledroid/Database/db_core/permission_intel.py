@@ -468,7 +468,7 @@ def fetch_v1_catalog_gate() -> dict[str, Any]:
 # canonical_permission usable through the deployed views. Exact-case lookup
 # still uses BINARY IN on the WHERE clause.
 _V1_PERMISSION_SELECT = f"""
-        SELECT sp.catalog_release_id, sp.catalog_digest, sp.canonical_permission,
+        SELECT c.unresolved_conflict_count, sp.catalog_release_id, sp.catalog_digest, sp.canonical_permission,
                sp.symbolic_name, sp.namespace, sp.defining_package, sp.authority_class,
                sp.lifecycle, sp.accepted_platform_release, sp.source_provenance_status,
                sp.protection_base, sp.protection_modifiers,
@@ -480,6 +480,12 @@ _V1_PERMISSION_SELECT = f"""
             ON p.canonical_permission = sp.canonical_permission
            AND p.catalog_release_id = sp.catalog_release_id
            AND p.catalog_digest = sp.catalog_digest
+          LEFT JOIN (
+              SELECT permission_id, COUNT(*) AS unresolved_conflict_count
+                FROM api_permission_declaration_conflict
+               WHERE resolution_status = 'UNRESOLVED'
+               GROUP BY permission_id
+          ) c ON c.permission_id = p.permission_id
 """
 
 

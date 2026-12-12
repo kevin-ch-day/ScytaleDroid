@@ -449,3 +449,16 @@ def test_summary_lookup_keeps_exact_names_and_recorded_unknown(monkeypatch) -> N
     assert lookup._fetch_protections([upper], report=SimpleNamespace(detector_metrics={})) == {
         upper: None
     }
+
+
+def test_v1_condition_or_conflict_does_not_promote_declared_protection() -> None:
+    base = {
+        "canonical_permission": "synthetic.permission.TEST",
+        "identity_status": "ACCEPTED", "source_provenance_status": "PRESENT",
+        "compatibility_protection_expression": "dangerous",
+    }
+    for extra in ({"feature_dependency": "synthetic.feature"}, {"unresolved_conflict_count": 1}):
+        item = catalog._descriptor_from_v1_row({**base, **extra})
+        assert item is not None
+        assert item.guard_strength() == "unknown"
+        assert item.declared_protection == ("dangerous",)
