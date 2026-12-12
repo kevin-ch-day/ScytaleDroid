@@ -105,8 +105,10 @@ def compose_harvest_run_destination(*, serial: str, run_id: str) -> tuple[Path, 
 
 def canonical_apk_path(sha256_digest: str, *, suffix: str = ".apk") -> Path:
     normalized = str(sha256_digest or "").strip().lower()
-    if not normalized:
-        raise ValueError("sha256_digest is required")
+    if not re.fullmatch(r"[0-9a-f]{64}", normalized):
+        raise ValueError("sha256_digest must contain exactly 64 hexadecimal characters")
+    if any(character in suffix for character in ("/", "\\", "\x00")):
+        raise ValueError("suffix must not contain path separators or NUL")
     if not suffix.startswith("."):
         suffix = f".{suffix}"
     return apk_store_root() / normalized[:2] / f"{normalized}{suffix}"
