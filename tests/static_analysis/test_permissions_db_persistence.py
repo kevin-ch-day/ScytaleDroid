@@ -136,7 +136,7 @@ def test_persist_declared_permissions_keeps_definition_without_matching_request(
 
 
 def test_permission_both_defined_and_requested_is_counted_once(monkeypatch) -> None:
-    requested_permission = "COM.EXAMPLE.OWNER.PERMISSION.SYNC"
+    requested_permission = "com.example.owner.permission.sync"
     defined_permission = "com.example.owner.permission.sync"
     unknown_calls: list[dict[str, object]] = []
     monkeypatch.setattr(permission_dicts_db, "fetch_aosp_entries", lambda *_a, **_k: {})
@@ -391,4 +391,20 @@ def test_invalid_authorization_fails_before_catalog_access(monkeypatch) -> None:
             package_name="synthetic.package", version_name=None, version_code=None,
             sha256=None, artifact_label=None, declared=("synthetic.permission.Name",),
             database_mutation_authorized="false",
+        )
+
+
+@pytest.mark.parametrize(("requests", "definitions"), [
+    (("synthetic.permission.Name", "synthetic.permission.name"), ()),
+    (("synthetic.permission.Name",), ("synthetic.permission.name",)),
+    ((" synthetic.permission.Name",), ()),
+    ((), ("synthetic.permission.Name ",)),
+])
+def test_ambiguous_legacy_intake_refuses_before_access(monkeypatch, requests, definitions):
+    monkeypatch.setattr(permission_dicts_db, "fetch_aosp_entries", lambda *_a, **_k: pytest.fail("read"))
+    with pytest.raises(ValueError, match="padded or case-colliding"):
+        permissions_db.persist_declared_permissions(
+            package_name="synthetic.package", version_name=None, version_code=None,
+            sha256=None, artifact_label=None, declared=iter(requests),
+            custom_declared=iter(definitions), database_mutation_authorized=True,
         )

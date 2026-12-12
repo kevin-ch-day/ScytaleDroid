@@ -75,11 +75,20 @@ def persist_declared_permissions(
     - Unknown: malformed/odd permissions (no namespace dot) observed in uses.
     """
     mutation_authorized = permission_intel_mutation_authorized(database_mutation_authorized)
+    requested_values = tuple(declared or ())
+    definition_values = tuple(custom_declared or ())
+    exact_names = {
+        name for name in (*requested_values, *definition_values)
+        if isinstance(name, str) and name
+    }
+    if mutation_authorized and (
+        any(name != name.strip() for name in exact_names)
+        or len({name.casefold() for name in exact_names}) != len(exact_names)
+    ):
+        raise ValueError("legacy permission intake cannot safely write padded or case-colliding names")
 
-    # Permission Intel string identities are case-insensitive. Collapse case
-    # variants before writing so one manifest cannot increment the same ledger
-    # row twice. Definition spelling wins over request spelling because the
-    # exact <permission> element is the stronger source for an app-defined name.
+    # The legacy dictionary has a case-insensitive key. A read-only summary
+    # retains its existing collapsed grain; writes reject ambiguous input above.
     def _display_names_by_identity(values: Iterable[str]) -> dict[str, str]:
         names = sorted(
             {
@@ -94,8 +103,8 @@ def persist_declared_permissions(
             indexed.setdefault(name.casefold(), name)
         return indexed
 
-    requested_by_identity = _display_names_by_identity(declared or ())
-    custom_by_identity = _display_names_by_identity(custom_declared or ())
+    requested_by_identity = _display_names_by_identity(requested_values)
+    custom_by_identity = _display_names_by_identity(definition_values)
     combined_by_identity = {**requested_by_identity, **custom_by_identity}
     declared_names: Iterable[str] = tuple(
         combined_by_identity[key] for key in sorted(combined_by_identity)
