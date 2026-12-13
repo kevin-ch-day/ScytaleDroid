@@ -407,6 +407,13 @@ def render_permission_snapshot_summary_section(session_stamp: str | None) -> Non
         if preview:
             print(f"Cohorts  : {preview}")
 
+    terminal_counts = inventory.get("permission_occurrence_terminal_counts")
+    if isinstance(terminal_counts, Mapping) and terminal_counts and all(
+        type(count) is int and count >= 0 for count in terminal_counts.values()
+    ):
+        states = ", ".join(f"{state}={count}" for state, count in sorted(terminal_counts.items()))
+        print(f"Permission occurrence states (recorded app profiles) : {states}")
+
     print(f"Distinct permission names (session rollup) : {len(permissions)}")
     print(f"Distinct signal names (session rollup)     : {len(signals)}")
     print(

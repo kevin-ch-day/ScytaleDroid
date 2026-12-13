@@ -137,9 +137,15 @@ def test_render_permission_snapshot_summary_uses_nested_permission_prevalence(mo
         json.dumps(
             {
                 "inventory": {
-                    "apps_total": 1,
-                    "apps_in_scope": 1,
-                    "cohort_counts": {"User": 1},
+                    "apps_total": 10,
+                    "apps_in_scope": 8,
+                    "cohort_counts": {"User": 8},
+                    "permission_occurrence_terminal_counts": {
+                        "SUCCEEDED": 4,
+                        "PARTIAL": 2,
+                        "UNAVAILABLE": 1,
+                        "FAILED": 1,
+                    },
                 },
                 "permission_prevalence": {
                     "permissions": [
@@ -156,6 +162,11 @@ def test_render_permission_snapshot_summary_uses_nested_permission_prevalence(mo
     render_permission_snapshot_summary_section(session)
 
     out = capsys.readouterr().out
+    assert "Apps     : total=10 in_scope=8" in out
+    assert (
+        "Permission occurrence states (recorded app profiles) : "
+        "FAILED=1, PARTIAL=2, SUCCEEDED=4, UNAVAILABLE=1"
+    ) in out
     assert "Distinct permission names (session rollup) : 2" in out
     assert "Distinct signal names (session rollup)     : 1" in out
 
@@ -179,6 +190,7 @@ def test_render_permission_snapshot_summary_legacy_top_level_keys(monkeypatch, c
     render_permission_snapshot_summary_section(session)
 
     out = capsys.readouterr().out
+    assert "Permission occurrence states" not in out
     assert "Distinct permission names (session rollup) : 1" in out
     assert "Distinct signal names (session rollup)     : 0" in out
 
