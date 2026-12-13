@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from xml.etree import ElementTree
 
 from scytaledroid.StaticAnalysis._androguard import APK
@@ -362,6 +363,9 @@ def collect_custom_permission_definitions(
     return {key: dict(value) for key, value in definitions.items()}
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def _semantic_sha256(value: Mapping[str, object]) -> str:
     encoded = (
         json.dumps(
@@ -573,6 +577,10 @@ def _permission_occurrences_for_family(
     return tuple(records)
 
 
+def _occurrence_set_digest(digests: Iterable[str]) -> str:
+    return _semantic_sha256({"logical_occurrence_digests": sorted(digests)})
+
+
 def build_permission_occurrence_product(
     manifest_root: ElementTree.Element,
     *,
@@ -635,8 +643,7 @@ def build_permission_occurrence_product(
         terminal_state = "PARTIAL" if records else "FAILED"
         reason = f"{type(exc).__name__}: {exc}"
 
-    occurrence_digests = sorted(str(record["logical_occurrence_digest"]) for record in records)
-    output_set_digest = _semantic_sha256({"logical_occurrence_digests": occurrence_digests})
+    output_set_digest = _occurrence_set_digest(str(record["logical_occurrence_digest"]) for record in records)
     decoded_tree_digest = hashlib.sha256(
         ElementTree.tostring(manifest_root, encoding="utf-8")
     ).hexdigest()
@@ -678,6 +685,70 @@ def build_permission_occurrence_product(
         "occurrences": records,
     }
     return {**core, "product_digest": _semantic_sha256(core)}
+
+
+def permission_occurrence_product_state(product: object, artifact_sha256: object) -> str:
+    """Return the terminal state only for a consistent product bound to the report."""
+    if (
+        not isinstance(product, Mapping)
+        or product.get("product_format") != _PERMISSION_OCCURRENCE_PRODUCT_FORMAT
+        or product.get("product_schema_digest") != _semantic_sha256(_PERMISSION_OCCURRENCE_PRODUCT_SCHEMA)
+        or not isinstance(artifact_sha256, str)
+        or not _SHA256_HEX.fullmatch(artifact_sha256)
+    ):
+        return "UNAVAILABLE"
+    subject, terminal, scope = (product.get(key) for key in ("subject", "terminal", "scope"))
+    source, occurrences = product.get("source_document"), product.get("occurrences")
+    if (
+        not isinstance(subject, Mapping)
+        or subject.get("artifact_sha256") != artifact_sha256
+        or not isinstance(terminal, Mapping)
+        or not isinstance(scope, Mapping)
+        or not isinstance(source, Mapping)
+        or source.get("opened") is not True
+        or source.get("decoded") is not True
+        or not isinstance(occurrences, (tuple, list))
+        or type(terminal.get("emitted_occurrence_count")) is not int
+        or terminal["emitted_occurrence_count"] != len(occurrences)
+    ):
+        return "UNAVAILABLE"
+    attempted, completed = scope.get("role_families_attempted"), scope.get("role_families_completed")
+    if (
+        not isinstance(attempted, list)
+        or not attempted
+        or any(family not in _PERMISSION_ROLE_FAMILIES for family in attempted)
+        or len(set(attempted)) != len(attempted)
+        or not isinstance(completed, list)
+        or completed != attempted[: len(completed)]
+    ):
+        return "UNAVAILABLE"
+    state, reason = terminal.get("state"), terminal.get("reason")
+    if state == "SUCCEEDED":
+        consistent = reason is None and completed == attempted
+    else:
+        consistent = isinstance(reason, str) and bool(reason) and (
+            (state == "PARTIAL" and bool(occurrences)) or (state == "FAILED" and not occurrences)
+        )
+    if not isinstance(state, str) or not consistent:
+        return "UNAVAILABLE"
+    occurrence_digests = []
+    for record in occurrences:
+        record_subject = record.get("subject") if isinstance(record, Mapping) else None
+        if not isinstance(record_subject, Mapping) or record_subject.get("artifact_sha256") != artifact_sha256:
+            return "UNAVAILABLE"
+        digest = record.get("logical_occurrence_digest")
+        if not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
+            return "UNAVAILABLE"
+        occurrence_digests.append(digest)
+    if terminal.get("output_set_digest") != _occurrence_set_digest(occurrence_digests):
+        return "UNAVAILABLE"
+    try:
+        body = {key: value for key, value in product.items() if key != "product_digest"}
+        if product.get("product_digest") == _semantic_sha256(body):
+            return state
+    except (TypeError, ValueError):
+        pass
+    return "UNAVAILABLE"
 
 
 def build_permission_occurrence_evidence(

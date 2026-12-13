@@ -13,6 +13,7 @@ import json
 import math
 import os
 import traceback
+from collections import Counter
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -304,6 +305,7 @@ class _AppAccumulator:
     signals: SignalMapping
     declared_in: Mapping[str, str]
     declared_permissions: Sequence[str]
+    permission_occurrence_terminal_state: str
     score_detail: dict[str, Any]
     combos: Sequence[Mapping[str, Any]]
     contributions: Mapping[str, float]
@@ -346,6 +348,7 @@ class PermissionAuditAccumulator:
         declared_permissions: Sequence[str],
         score_detail: dict[str, Any],
         vendor_present: bool,
+        permission_occurrence_terminal_state: str = "UNAVAILABLE",
     ) -> None:
         """Register an app profile for audit output."""
 
@@ -405,6 +408,7 @@ class PermissionAuditAccumulator:
                 signals=signals,
                 declared_in=declared_in,
                 declared_permissions=list(declared_permissions),
+                permission_occurrence_terminal_state=permission_occurrence_terminal_state,
                 score_detail=score_detail,
                 combos=combos,
                 contributions=contributions,
@@ -594,6 +598,9 @@ class PermissionAuditAccumulator:
             "apps_in_scope": apps_in_scope,
             "cohort_counts": dict(sorted(self.cohort_counts.items())),
             "sdk_targets_hist": dict(sorted(self.sdk_histogram.items())),
+            "permission_occurrence_terminal_counts": dict(sorted(
+                Counter(app.permission_occurrence_terminal_state for app in self.apps).items()
+            )),
         }
 
         permissions = []

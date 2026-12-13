@@ -13,6 +13,7 @@ from scytaledroid.Utils.DisplayUtils import status_messages
 from scytaledroid.Utils.LoggingUtils import logging_engine
 from scytaledroid.Utils.System import output_prefs
 
+from ...core.manifest_utils import permission_occurrence_product_state
 from ...modules.permissions import collect_permissions_and_sdk
 from ...modules.permissions.audit import PermissionAuditAccumulator
 from ...persistence.reports import load_report
@@ -70,6 +71,16 @@ def _permission_audit_snapshot_stats(snapshot_key: str) -> tuple[int | None, int
         return snapshot_id, int((app_rows or [0])[0] or 0)
     except Exception:
         return None, -1
+
+
+def _report_occurrence_state(report: object) -> str:
+    hashes = getattr(report, "hashes", None)
+    if not isinstance(hashes, Mapping):
+        return "UNAVAILABLE"
+    permissions = getattr(report, "permissions", None)
+    return permission_occurrence_product_state(
+        getattr(permissions, "occurrence_evidence_product", None), hashes.get("sha256")
+    )
 
 
 def _permission_inputs_from_report(
@@ -339,6 +350,7 @@ def execute_permission_scan(
             groups=profile.get("groups", {}),
             declared_in=declared_in,
             declared_permissions=declared_permissions,
+            permission_occurrence_terminal_state=_report_occurrence_state(report),
             score_detail=profile.get("score_detail", {}),
             vendor_present=bool(profile.get("V", 0)),
         )
